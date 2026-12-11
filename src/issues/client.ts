@@ -12,7 +12,8 @@
 
 export type ApiResult<T = Record<string, unknown>> =
   | { ok: true; status: number; data: T }
-  | { ok: false; status: number; body: Record<string, unknown> };
+  /** `retryAfter` is the answer's Retry-After header, present only when the dashboard sent one (a 429). */
+  | { ok: false; status: number; body: Record<string, unknown>; retryAfter?: string };
 
 export interface DashboardAgentClientOptions {
   baseUrl: string;
@@ -87,7 +88,9 @@ export class DashboardAgentClient {
       // agent's context verbatim; keep a short marker only.
       parsed = { error: "non_json_response", detail: text.slice(0, 120) };
     }
-    return res.ok ? { ok: true, status: res.status, data: parsed } : { ok: false, status: res.status, body: parsed };
+    if (res.ok) return { ok: true, status: res.status, data: parsed };
+    const retryAfter = res.headers.get("retry-after");
+    return retryAfter ? { ok: false, status: res.status, body: parsed, retryAfter } : { ok: false, status: res.status, body: parsed };
   }
 
   list(q: ListQuery): Promise<ApiResult> {
@@ -156,6 +159,14 @@ export class DashboardAgentClient {
 
   clipboardLatest(q: { project_id?: string } = {}): Promise<ApiResult> {
     return this.request("GET", `/api/agent/clipboard/latest${queryString(q)}`);
+  }
+
+  // --- Agent messaging from the browser (feature web-agent-messaging): /api/agent/hub-ticket ---
+  // The dashboard checks the account and the `agent-web` switch (404 when either says no) and answers a
+  // 10 minute hub ticket for the fixed device `web`. The ticket goes to the hub only, never into a log.
+
+  hubTicket(): Promise<ApiResult> {
+    return this.request("POST", "/api/agent/hub-ticket", {});
   }
 }
 

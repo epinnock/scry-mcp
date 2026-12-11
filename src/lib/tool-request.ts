@@ -353,7 +353,13 @@ type Registrar = { registerTool: AnyHandler; tool: AnyHandler };
  * the search_stock query). They get no injected `context` / `conversation_id`, so an agent is never asked for an
  * intent sentence that would repeat the query. Their events still flow, with argument names and sizes only.
  */
-export const NO_AGENT_ARGS_TOOLS: ReadonlySet<string> = new Set(["search_stock"]);
+export const NO_AGENT_ARGS_TOOLS: ReadonlySet<string> = new Set([
+  "search_stock",
+  // web-agent-messaging: an intent sentence would restate a message body or an agent id, which analytics must never hold.
+  "agents_list",
+  "agents_send",
+  "agents_inbox",
+]);
 
 /** Wrap `handler` (and inject the analytics arguments into `schema`) when analytics is on. */
 function prepare(name: string, schema: unknown, handler: AnyHandler, opts: ToolWrapOptions): { schema: unknown; handler: (...a: unknown[]) => Promise<unknown>; changed: boolean } {

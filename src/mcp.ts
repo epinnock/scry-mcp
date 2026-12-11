@@ -28,6 +28,7 @@ import { DashboardAgentClient, SlidingWindowLimiter, agentClientLabel } from "./
 import { ISSUE_WRITE_RATE_LIMIT_RPM, registerIssueTools } from "./issues/tools";
 import { CAPTURE_WRITE_RATE_LIMIT_RPM } from "./captures/constants";
 import { registerCaptureTools } from "./captures/tools";
+import { registerAgentMessagingTools } from "./agents/tools";
 import { registerStockTools } from "./stock/tools";
 import { StockBodyDeadlineError, StockBodyTooLargeError, readBodyCapped } from "./stock/body";
 import {
@@ -1764,6 +1765,18 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         animation: this.env.ANIMATED_SNIPS === "on",
         // mcp-clipboard: dark until its release. "on" registers latest_clipboard; anything else leaves it unlisted (unknown tool).
         clipboard: this.env.SYNC_CLIPBOARD === "on",
+      });
+    }
+
+    // --- Agent messaging from the browser (feature web-agent-messaging): agents_list / agents_send / agents_inbox ---
+    // Same dashboard hop as the issue tools for the hub ticket (/api/agent/hub-ticket), then the agent hub itself.
+    // Off unless WEB_AGENT_MESSAGING="on" (stage first; production at Gate B). Kill switch: unset or any other value.
+    // Per account, the dashboard's `agent-web` switch still decides (404 until the person is let in).
+    if (this.env.WEB_AGENT_MESSAGING === "on") {
+      registerAgentMessagingTools(this.server, {
+        dashboard: () => this.dashboardAgentClient(),
+        checkRateLimit: () => this.checkRateLimit(),
+        log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),
       });
     }
 

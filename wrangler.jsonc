@@ -130,6 +130,10 @@
         "ANIMATED_SNIPS": "on",
         // mcp-clipboard: ON in stage (production "off" until the release); any value but "on" leaves latest_clipboard unlisted.
         "SYNC_CLIPBOARD": "on",
+        // web-agent-messaging: "on" registers agents_list / agents_send / agents_inbox (Claude in the browser messages the
+        // user's other agents through the hub). ON in stage only; production has NO WEB_AGENT_MESSAGING until Gate B
+        // (unset = tools absent). The dashboard's `agent-web` switch still decides per account (404 = not turned on).
+        "WEB_AGENT_MESSAGING": "on",
         // Stock picture search (feature stock-metasearch): search_stock calls the stage scry-stock Worker over
         // workers.dev with a signed scry-stock assertion. ON in stage only; production has NO STOCK_TOOLS_ENABLED
         // until the feature's Gate B (unset = tool absent). Secret: STOCK_SERVICE_TOKEN (wrangler secret put).
