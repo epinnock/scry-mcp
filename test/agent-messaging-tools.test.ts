@@ -551,8 +551,8 @@ describe("WEB_AGENT_MESSAGING in wrangler.jsonc", () => {
   };
   const config = parseJsonc(wranglerRaw) as { vars: Record<string, string>; env: { staging: { vars: Record<string, string> } } };
 
-  it("is on in staging and not on in production (the top-level vars) until Gate B", () => {
+  it("is on in staging and in production since Gate B (2026-12-11); the dashboard switch agent-web gates each person", () => {
     expect(config.env.staging.vars.WEB_AGENT_MESSAGING).toBe("on");
-    expect(config.vars.WEB_AGENT_MESSAGING).not.toBe("on");
+    expect(config.vars.WEB_AGENT_MESSAGING).toBe("on");
   });
 });
