@@ -5,6 +5,10 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "vars": {
     "SCRY_ENV": "production",
+    // web-agent-messaging (Gate B 2026-12-11): lists agents_list / agents_send / agents_inbox so Claude in the
+    // browser can message the person's own agents. Who may use them is the dashboard switch agent-web (staff first);
+    // everyone else gets "isn't turned on". Kill switch: remove this line (or any value but "on").
+    "WEB_AGENT_MESSAGING": "on",
     // mcp-analytics (Gate B 2026-10-08): tool-call events go to the standard logs and to PostHog prod project 625582
     // (secret POSTHOG_PROJECT_TOKEN; sends nothing without it). Kill switch: set this to "log".
     "ANALYTICS_SINKS": "log,posthog",
@@ -131,7 +135,7 @@
         // mcp-clipboard: ON in stage (production "off" until the release); any value but "on" leaves latest_clipboard unlisted.
         "SYNC_CLIPBOARD": "on",
         // web-agent-messaging: "on" registers agents_list / agents_send / agents_inbox (Claude in the browser messages the
-        // user's other agents through the hub). ON in stage only; production has NO WEB_AGENT_MESSAGING until Gate B
+        // user's other agents through the hub). ON in stage; production on since Gate B (2026-12-11)
         // (unset = tools absent). The dashboard's `agent-web` switch still decides per account (404 = not turned on).
         "WEB_AGENT_MESSAGING": "on",
         // Stock picture search (feature stock-metasearch): search_stock calls the stage scry-stock Worker over
