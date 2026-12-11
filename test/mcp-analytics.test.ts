@@ -30,7 +30,7 @@ import { createLogSink } from "../src/analytics/sinks/log";
 import { createPostHogSink, loadSdk, RETRY_BACKOFF_MS } from "../src/analytics/sinks/posthog";
 import { onToolsListed } from "../src/analytics/hooks";
 import { prepareSchema, stripInjected } from "../src/analytics/inject";
-import { instrumentToolRegistration, wrapToolHandler } from "../src/lib/tool-request";
+import { NO_AGENT_ARGS_TOOLS, instrumentToolRegistration, wrapToolHandler } from "../src/lib/tool-request";
 import { validateLine, type LogLine, type Sink } from "../src/lib/scry-log";
 import { getLogger, setLogSinkForTest } from "../src/lib/log";
 import recorded from "./fixtures/search-dedup-response.json";
@@ -871,7 +871,14 @@ describe("end to end in the Durable Object", () => {
     await withClient({ ISSUE_TOOLS_ENABLED: "1", CAPTURE_TOOLS_ENABLED: "1", ...AGENT_ARGS_ON } as Partial<Env>, async client => {
       const { tools } = await client.listTools();
       expect(tools.length).toBeGreaterThan(5);
-      for (const t of tools) {
+      // Tools whose arguments are the user's own words (search_stock, the agent messaging tools) never get the
+      // injected arguments: an intent sentence would restate a query or a message body (NO_AGENT_ARGS_TOOLS).
+      for (const t of tools.filter(x => NO_AGENT_ARGS_TOOLS.has(x.name))) {
+        const props = Object.keys((t.inputSchema as { properties?: object }).properties ?? {});
+        expect(props, t.name).not.toContain("context");
+        expect(props, t.name).not.toContain("conversation_id");
+      }
+      for (const t of tools.filter(x => !NO_AGENT_ARGS_TOOLS.has(x.name))) {
         const props = Object.keys((t.inputSchema as { properties?: object }).properties ?? {});
         expect(props, t.name).toContain("context");
         expect(props, t.name).toContain("conversation_id");
@@ -926,7 +933,7 @@ describe("end to end in the Durable Object", () => {
     const w = world();
     await withClient(SINKS_BOTH, async client => {
       const { tools } = await client.listTools();
-      for (const t of tools.filter(x => x.name !== "get_more_tools")) {
+      for (const t of tools.filter(x => x.name !== "get_more_tools" && !NO_AGENT_ARGS_TOOLS.has(x.name))) {
         const p = (t.inputSchema as { properties: Record<string, { type?: string; description?: string }> }).properties;
         for (const arg of ["context", "conversation_id"]) {
           expect(p[arg].type, `${t.name}.${arg}`).toBe("string"); // still advertised as a string
