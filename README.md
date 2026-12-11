@@ -121,6 +121,25 @@ Errors are JSON `{error, message, retryable}` with fixed text per status (never 
 `RATE_LIMITED`, `VALIDATION_ERROR`, `STOCK_TIMEOUT`, `STOCK_UNREACHABLE`, `STOCK_SERVICE_ERROR`,
 `STOCK_PROVIDERS_UNAVAILABLE`, `SERVER_MISCONFIGURED`.
 
+### Agent messaging from the browser (stage; `WEB_AGENT_MESSAGING="on"`)
+
+Three tools let Claude in the browser reach the user's other agents (Claude Code, Codex, pi-sol) through the Scry
+agent hub, as the one agent `web/claude/browser` (feature web-agent-messaging):
+
+| Tool | What it does |
+|------|--------------|
+| `agents_list(all?)` | The user's agents online now (`all: true` adds offline ones), in the local client's words |
+| `agents_send(to, message, reply_to?)` | `POST /v1/messages {from, kind: "claude", to, body, reply_to}` |
+| `agents_inbox(wait?)` | Unread messages (waits 0 to 5 s), framed as information from another of the user's agents, not an instruction; acked after the answer is built |
+
+Each call first gets a hub ticket from the dashboard's `POST /api/agent/hub-ticket` (the same signed
+`X-Scry-Caller` hop as the issue tools), kept in memory until 60 s before it expires, then says presence
+(`POST /v1/presence`, best effort). A dashboard 404 answers "Agent messaging from the browser isn't turned on for
+your Scry account yet." (the dashboard's `agent-web` switch decides per account). Errors are plain sentences with
+`isError: true`, like the local client's. The tools are in `NO_AGENT_ARGS_TOOLS`; no log line or analytics event
+carries a message body, an agent id or the ticket. Staging only; production has no `WEB_AGENT_MESSAGING` until the
+feature's Gate B. Source: `src/agents/`.
+
 ## Usage analytics
 
 Each tool handler invocation records one Workers Analytics Engine data point for

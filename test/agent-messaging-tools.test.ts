@@ -500,6 +500,8 @@ describe("agents_inbox", () => {
       const result = await callTool(client, "agents_inbox");
       expect(asResult(result).isError).toBe(true);
     });
+    // The inbox really was read, and still nothing was marked read.
+    expect(hubCalls.some(c => c.path === "/v1/inbox")).toBe(true);
     expect(hubCalls.some(c => c.path === "/v1/ack")).toBe(false);
   });
 
