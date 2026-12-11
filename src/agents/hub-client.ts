@@ -78,17 +78,33 @@ function withoutTrailingSlashes(url: string): string {
   return trimmed;
 }
 
+/** True only for a well-formed https:// address. Anything else (http, a bad string) is refused. */
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 interface HubTicket {
   ticket: string;
   /** Without a trailing slash, so `${hubUrl}/v1/...` is always one slash. */
   hubUrl: string;
   /** When this ticket stops being used and a new one is fetched (before it really expires). */
   refreshAtMs: number;
+  /**
+   * The signed-in user this ticket was fetched for. A cached ticket is only ever handed back to that same user,
+   * so a session that somehow changed users can never reuse the previous person's ticket (review F1).
+   */
+  owner: string;
 }
 
 export interface HubTicketSourceOptions {
   /** The dashboard client, or null when the dashboard address or signing secret is not configured. */
   dashboard: () => DashboardAgentClient | null;
+  /** The signed-in user's id (the Firebase uid from the OAuth props), read at call time. */
+  owner: () => string | undefined;
   /** Injectable clock for tests. */
   now?: () => number;
 }
@@ -101,6 +117,8 @@ export class HubTicketSource {
   private current: HubTicket | null = null;
   /** Two tool calls at once share one dashboard request instead of minting two tickets. */
   private pending: Promise<HubTicket> | null = null;
+  /** The user the in-flight fetch is for. */
+  private pendingOwner: string | null = null;
 
   constructor(private readonly options: HubTicketSourceOptions) {}
 
@@ -110,22 +128,36 @@ export class HubTicketSource {
 
   /** The cached ticket while it is still good, otherwise a new one. `forceNew` skips the cache (after a hub 401). */
   async get(forceNew = false): Promise<HubTicket> {
+    const owner = this.options.owner();
+    if (!owner) {
+      // Every MCP session is signed in, so this only happens if the session lost its identity: refuse, never guess.
+      throw new AgentMessagingError("This Scry session is not signed in. Reconnect the Scry connector and try again.", "misconfigured");
+    }
+
     const cached = this.current;
-    if (!forceNew && cached && this.now() < cached.refreshAtMs) {
+    const cachedForThisUser = cached !== null && cached.owner === owner;
+    if (!forceNew && cachedForThisUser && this.now() < cached.refreshAtMs) {
       return cached;
     }
-    if (forceNew) {
+    if (forceNew || !cachedForThisUser) {
       this.current = null;
     }
-    if (!this.pending) {
-      this.pending = this.fetchNew().finally(() => {
-        this.pending = null;
+
+    // A fetch already in flight is shared only when it is for the same user.
+    if (!this.pending || this.pendingOwner !== owner) {
+      this.pendingOwner = owner;
+      const request = this.fetchNew(owner).finally(() => {
+        if (this.pending === request) {
+          this.pending = null;
+          this.pendingOwner = null;
+        }
       });
+      this.pending = request;
     }
     return this.pending;
   }
 
-  private async fetchNew(): Promise<HubTicket> {
+  private async fetchNew(owner: string): Promise<HubTicket> {
     const dashboard = this.options.dashboard();
     if (!dashboard) {
       throw new AgentMessagingError(
@@ -161,7 +193,8 @@ export class HubTicketSource {
     }
 
     const { ticket, hubUrl, expiresInS } = answer.data;
-    if (typeof ticket !== "string" || !ticket || typeof hubUrl !== "string" || !/^https?:\/\//.test(hubUrl)) {
+    if (typeof ticket !== "string" || !ticket || typeof hubUrl !== "string" || !isHttpsUrl(hubUrl)) {
+      // The ticket is a bearer credential, so it is only ever sent over https (review F1).
       throw new AgentMessagingError("The Scry dashboard sent an answer this connector doesn't understand.", "bad_answer", answer.status);
     }
     const lifeMs = (Number(expiresInS) > 0 ? Number(expiresInS) : DEFAULT_TICKET_LIFE_SECONDS) * 1000;
@@ -172,6 +205,7 @@ export class HubTicketSource {
       ticket,
       hubUrl: withoutTrailingSlashes(hubUrl),
       refreshAtMs: this.now() + lifeMs - marginMs,
+      owner,
     };
     this.current = fresh;
     return fresh;

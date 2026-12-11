@@ -34,6 +34,8 @@ type AgentToolName = (typeof AGENT_MESSAGING_TOOL_NAMES)[number];
 export interface AgentMessagingToolContext {
   /** The dashboard client the issue and capture tools use; null when its address or signing secret is missing. */
   dashboard: () => DashboardAgentClient | null;
+  /** The signed-in user's id; the ticket cache is keyed by it. */
+  owner: () => string | undefined;
   /** The existing 60 requests per minute per user limiter; true when the call may proceed. */
   checkRateLimit: () => boolean;
   /** `tool` alone records usage; `tool:error` writes a diagnostic line (fixed words, status, latency only). */
@@ -64,7 +66,7 @@ const SEND_GUARD =
 
 export function registerAgentMessagingTools(server: McpServer, context: AgentMessagingToolContext): void {
   // One ticket cache per MCP session (this Durable Object), shared by all three tools.
-  const tickets = new HubTicketSource({ dashboard: context.dashboard, now: context.now });
+  const tickets = new HubTicketSource({ dashboard: context.dashboard, owner: context.owner, now: context.now });
   const hub = new AgentHubClient(tickets, context.fetchImpl);
 
   /**

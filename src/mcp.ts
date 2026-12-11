@@ -1775,6 +1775,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     if (this.env.WEB_AGENT_MESSAGING === "on") {
       registerAgentMessagingTools(this.server, {
         dashboard: () => this.dashboardAgentClient(),
+        owner: () => this.props?.firebaseUid,
         checkRateLimit: () => this.checkRateLimit(),
         log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),
       });
