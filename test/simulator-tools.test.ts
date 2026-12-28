@@ -157,7 +157,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("registration behind SIMULATOR_TOOLS_ENABLED", () => {
   it("is \"1\" in production and on stage, with each tier's own simulator host", () => {
     const [prod, stage] = wranglerRaw.split('"staging": {');
-    expect(prod).toContain('"SIMULATOR_TOOLS_ENABLED": "0"');
+    expect(prod).toContain('"SIMULATOR_TOOLS_ENABLED": "1"');
     expect(prod).toContain('"SIMULATOR_URL": "https://scry-simulator.epinnock.workers.dev"');
     expect(stage).toContain('"SIMULATOR_TOOLS_ENABLED": "1"');
     expect(stage).toContain('"SIMULATOR_URL": "https://scry-simulator-stage.epinnock.workers.dev"');
