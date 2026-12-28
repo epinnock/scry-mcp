@@ -140,7 +140,7 @@ your Scry account yet." (the dashboard's `agent-web` switch decides per account)
 carries a message body, an agent id or the ticket. Staging only; production has no `WEB_AGENT_MESSAGING` until the
 feature's Gate B. Source: `src/agents/`.
 
-### Browser simulator (stage; `SIMULATOR_TOOLS_ENABLED="1"`)
+### Browser simulator (`SIMULATOR_TOOLS_ENABLED="1"`)
 
 An agent can start a browser simulator project (an Expo / React Native app in an iOS-style simulator) and build in
 it (feature simulator-mcp). The app builds and runs in the person's open tab, so the order is: start, give the person
@@ -175,7 +175,7 @@ dashboard's `browser-simulator` switch and workspace roles decide who may. The o
 - The tools are in `NO_AGENT_ARGS_TOOLS`; no log line or analytics event carries an argument, a file path, screen
   text or a pass.
 
-Production has `SIMULATOR_TOOLS_ENABLED="0"`; any value but `"1"` leaves the tools unlisted. Source: `src/simulator/`.
+Production and stage have `SIMULATOR_TOOLS_ENABLED="1"`; any value but `"1"` leaves the tools unlisted for everyone. Source: `src/simulator/`.
 
 ## Usage analytics
 

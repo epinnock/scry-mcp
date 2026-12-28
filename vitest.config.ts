@@ -22,7 +22,8 @@ export default defineWorkersConfig({
           // Dynamic sampling is off by default too, so a test that turns Langfuse on never
           // fetches the diff-service sampling endpoint unless it opts in (with a stubbed fetch).
           // Credits likewise start "off" (production enforces, which fails closed without a ledger).
-          bindings: { CREDITS_MODE: "off", LLM_GATEWAY_URL: "", LANGFUSE_ENABLED: "0", LANGFUSE_SAMPLE_RATE: "1", LANGFUSE_DYNAMIC_SAMPLING: "0" },
+          // The simulator tools too: their check asks the dashboard at init, so their own tests opt in.
+          bindings: { CREDITS_MODE: "off", LLM_GATEWAY_URL: "", LANGFUSE_ENABLED: "0", LANGFUSE_SAMPLE_RATE: "1", LANGFUSE_DYNAMIC_SAMPLING: "0", SIMULATOR_TOOLS_ENABLED: "0" },
         },
       },
     },
