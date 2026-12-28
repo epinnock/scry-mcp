@@ -77,6 +77,8 @@ async function withClient(test: (client: Client) => Promise<void>, overrides: Pa
       ...overrides,
     });
     agent.props = props;
+    // Already allowed, so each test sees only its own requests; the check itself is in simulator-access.test.ts.
+    await state.storage.put("simulatorAccess", { uid: props.firebaseUid, letIn: true, checkedAt: Date.now(), confirmedAt: Date.now() });
     await agent.init();
     const client = new Client({ name: "claude-code", version: "1.0.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

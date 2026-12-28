@@ -16,8 +16,22 @@ export default defineWorkersConfig({
           compatibilityDate: "2025-03-10",
           compatibilityFlags: ["nodejs_compat"],
           kvNamespaces: ["OAUTH_KV"],
-          outboundService: () => new Response("no network in tests", { status: 599 }),
-          bindings: { CREDITS_MODE: "off", LLM_GATEWAY_URL: "", LANGFUSE_ENABLED: "0", ANALYTICS_SINKS: "log" },
+          // The only upstream: a dashboard that allows accounts named "allowed-*" to use the simulator.
+          outboundService: (request: Request) => {
+            const url = new URL(request.url);
+            if (url.host !== "dashboard.example.test" || url.pathname !== "/api/agent/simulator/projects") {
+              return new Response("no network in tests", { status: 599 });
+            }
+            const claims = request.headers.get("x-scry-caller")?.split(".")[1] ?? "";
+            const sub = String(JSON.parse(atob(claims.replaceAll("-", "+").replaceAll("_", "/"))).sub);
+            return sub.startsWith("allowed-")
+              ? Response.json({ workspaces: [] })
+              : Response.json({ error: "not_found" }, { status: 404 });
+          },
+          bindings: {
+            SIMULATOR_TOOLS_ENABLED: "1", SCRY_DASHBOARD_API_URL: "https://dashboard.example.test",
+            SCRY_AGENT_ASSERTION_SECRET: "sim-agent-assertion-secret",
+            CREDITS_MODE: "off", LLM_GATEWAY_URL: "", LANGFUSE_ENABLED: "0", ANALYTICS_SINKS: "log" },
         },
       },
     },

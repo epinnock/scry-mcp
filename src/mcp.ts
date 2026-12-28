@@ -31,6 +31,7 @@ import { registerCaptureTools } from "./captures/tools";
 import { registerAgentMessagingTools } from "./agents/tools";
 import { registerStockTools } from "./stock/tools";
 import { registerSimulatorTools } from "./simulator/tools";
+import { ACCESS_TIMEOUT_MS, simulatorAccess } from "./simulator/access";
 import { StockBodyDeadlineError, StockBodyTooLargeError, readBodyCapped } from "./stock/body";
 import {
   STOCK_BAD_RESPONSE_FAILURE,
@@ -1106,6 +1107,23 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     return props?.firebaseUid === uid;
   }
 
+  private async simulatorListed(): Promise<boolean> {
+    try {
+      const uid = this.props?.firebaseUid;
+      const client = this.dashboardAgentClient(ACCESS_TIMEOUT_MS);
+      if (!uid || !client) return false;
+      return await simulatorAccess({
+        storage: this.ctx.storage,
+        uid,
+        ask: () => client.simulatorProjects(),
+        onFailure: status => getLogger(this.env).warn("simulator access check failed", { err_code: errCodeOf(`dashboard_${status}`, "dashboard") }),
+      });
+    } catch {
+      // Never stops the rest of the server from starting.
+      return false;
+    }
+  }
+
   async init() {
     // Every tool registered below gets a request id, error-body request_id and
     // an end-of-call request line (src/lib/tool-request.ts).
@@ -1800,9 +1818,10 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     }
 
     // --- Browser simulator (feature simulator-mcp): simulator_* over the dashboard (projects, passes) and the
-    // simulator service itself (tool calls). Off unless SIMULATOR_TOOLS_ENABLED="1" (stage only; production "0" until
-    // the founder's yes). Kill switch: any other value. Per account the dashboard's `browser-simulator` switch decides.
-    if (this.env.SIMULATOR_TOOLS_ENABLED === "1") {
+    // simulator service itself (tool calls). Registered when SIMULATOR_TOOLS_ENABLED="1" (kill switch: any other
+    // value) and only for accounts the dashboard allows; init() is awaited before the first tools/list.
+    // The dashboard still decides every call.
+    if (this.env.SIMULATOR_TOOLS_ENABLED === "1" && (await this.simulatorListed())) {
       registerSimulatorTools(this.server, {
         dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
         owner: () => this.props?.firebaseUid,

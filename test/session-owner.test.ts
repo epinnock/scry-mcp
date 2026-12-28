@@ -117,6 +117,17 @@ async function sseOpen(token: string) {
   return stream;
 }
 
+describe("simulator tools are in the first tools/list only for allowed accounts", () => {
+  it.each([["allowed-1", 18], ["other-1", 0]])("%s sees %i over /mcp", async (uid, expected) => {
+    const { access } = await signIn(uid);
+    const sid = await mcpOpen(access);
+    const res = await post("/mcp", access, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": sid });
+    const text = await firstEvent(res);
+    expect(text).toContain('"whoami"');
+    expect(text.match(/"name":"simulator_[a-z_]+"/g)?.length ?? 0).toBe(expected);
+  });
+});
+
 describe("MCP session ownership", { timeout: 30_000 }, () => {
   let owner: Grant;
   let other: Grant;
