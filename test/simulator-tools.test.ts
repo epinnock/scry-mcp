@@ -710,6 +710,23 @@ describe("the service's stable error code", () => {
   });
 });
 
+// The open tab gives up on the app and reports that itself, so it arrives under the generic code `tool`.
+describe("the tab's own timeout", () => {
+  const WORDS = "The simulator did not answer; it may still be starting. Try again, or call reload.";
+  it.each([
+    ["simulator_tap", { label: "Go" }],
+    ["simulator_press_key", { key: "enter" }],
+    ["simulator_type_text", { text: "hi" }],
+  ] as const)("%s may have acted", async (tool, args) => {
+    const world = mockWorld({ sim: () => coded(WORDS, "tool") });
+    await withClient(async client => {
+      expect(errorOf(await call(client, tool, { project_id: PID, ...args }))).toMatchObject({ error: "UNCLEAR", retryable: false });
+      expect(world.sim).toHaveLength(1);
+      expect(errorOf(await call(client, "simulator_read_screen", { project_id: PID })).error).toBe("SIMULATOR_ERROR");
+    });
+  });
+});
+
 describe("start", () => {
   it("by project_id asks the dashboard every time, so removed access shows at once", async () => {
     let allowed = true;

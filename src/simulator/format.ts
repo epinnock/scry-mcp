@@ -28,6 +28,8 @@ export function isUnclearError(tool: string, args: Record<string, unknown>, code
   // reload restarts the app first, and type_text taps `into` before it looks for a focused field.
   if (tool === "reload") return true;
   if (tool === "type_text" && args.into != null && text.startsWith("No text field is focused")) return true;
+  // The tab's own timeout (after it asked the app to act) comes under the generic `tool` code.
+  if (code === "tool") return text.startsWith("The simulator did not answer");
   return code ? UNCLEAR_CODES.has(code) : UNCLEAR_WORDS.test(text);
 }
 
