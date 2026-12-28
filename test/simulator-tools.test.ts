@@ -561,6 +561,35 @@ describe("refusals and unclear outcomes from the service", () => {
     expect(world.strays).toEqual([]);
   });
 
+  // The service gives up on the tab before this server does, and says so as a tool error.
+  it.each([
+    "The simulator did not answer in time. Is the tab still open?",
+    "The simulator did not answer; it may still be starting. Try again, or call reload.",
+    "the tab was closed",
+    "stopped",
+    "you no longer have access to this project",
+  ])("the service's \"%s\" after a screen action says it may have run", async words => {
+    const world = mockWorld({ sim: () => rpc(words, true) });
+    await withClient(async client => {
+      const error = errorOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" }));
+      expect(error.error).toBe("UNCLEAR");
+      expect(error.message).toMatch(/may or may not have happened/);
+      expect(error.retryable).toBe(false);
+      // A read changes nothing, so it gets no such warning.
+      expect(errorOf(await call(client, "simulator_read_screen", { project_id: PID })).error).toBe("SIMULATOR_ERROR");
+    });
+    expect(world.sim).toHaveLength(2);
+  });
+
+  it("an ordinary tool error, which did not run, gets no such warning", async () => {
+    mockWorld({ sim: () => rpc("No 'stopped' on screen. Visible: the tab was closed", true) });
+    await withClient(async client => {
+      const error = errorOf(await call(client, "simulator_tap", { project_id: PID, label: "stopped" }));
+      expect(error.error).toBe("SIMULATOR_ERROR");
+      expect(error.message).not.toMatch(/may or may not/);
+    });
+  });
+
   it("a JSON-RPC error (the simulator does not know the tool) is told as not done", async () => {
     mockWorld({ sim: () => Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "unknown tool" } }) });
     await withClient(async client => {

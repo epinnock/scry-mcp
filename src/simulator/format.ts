@@ -12,6 +12,13 @@ const NO_TAB_ERROR = /^Open the project in your browser first\b/i;
 const NOT_DRAWN = /The project is not open in a browser, so nothing was drawn\.\s*$/;
 
 export const isNoTabError = (text: string): boolean => NO_TAB_ERROR.test(text);
+/**
+ * The service's words for a failure that can come after the tab was already asked to act (timeout, tab closed, access
+ * gone). Whole-message or leading matches only, so app text quoted inside another error does not count.
+ */
+const UNCLEAR_ERROR = /^(?:The simulator did not answer\b|(?:the tab was closed|stopped|you no longer have access to this project|this key was removed|this project was deleted)$)/;
+
+export const isUnclearError = (text: string): boolean => UNCLEAR_ERROR.test(text);
 export const wasNotDrawn = (text: string): boolean => NOT_DRAWN.test(text);
 export const isClosedStatus = (text: string): boolean => text.split("\n", 1)[0].trim() === "closed";
 

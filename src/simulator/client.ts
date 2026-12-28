@@ -73,7 +73,7 @@ export interface SimulatorClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-const UNSURE = " It may or may not have happened: check with simulator_read_file or simulator_read_screen before doing it again.";
+export const UNSURE = " It may or may not have happened: check with simulator_read_file or simulator_read_screen before doing it again.";
 const MISCONFIGURED = "The Scry MCP server is not set up for the browser simulator. Ask the operator.";
 const BAD_ANSWER = "Scry sent an answer this connector doesn't understand.";
 

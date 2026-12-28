@@ -13,8 +13,8 @@
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { SimulatorClient, SimulatorError, type SimulatorAnswer, type SimulatorClientOptions, type SimulatorContent } from "./client";
-import { DATA_NOTE, formatProjects, formatStarted, isClosedStatus, isNoTabError, openLinkHint, wasNotDrawn } from "./format";
+import { SimulatorClient, SimulatorError, UNSURE, type SimulatorAnswer, type SimulatorClientOptions, type SimulatorContent } from "./client";
+import { DATA_NOTE, formatProjects, formatStarted, isClosedStatus, isNoTabError, isUnclearError, openLinkHint, wasNotDrawn } from "./format";
 
 export interface SimulatorToolContext extends SimulatorClientOptions {
   /** The existing 60 requests per minute per user limiter; true when the call may proceed. */
@@ -88,9 +88,10 @@ const annotations = (kind: Kind) => ({
 });
 
 /** The service's answer as this server's: the link added where a tab is missing, failures under a fixed code. */
-function forwardedResult(tool: string, answer: SimulatorAnswer): ToolResult {
+function forwardedResult(tool: string, answer: SimulatorAnswer, changes: boolean): ToolResult {
   const text = answer.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
   if (answer.isError) {
+    if (changes && isUnclearError(text)) return errorResult("UNCLEAR", `${text}${UNSURE}`, false);
     return isNoTabError(text)
       ? errorResult("NO_TAB", `${text}. ${openLinkHint(answer.url)}`, true, { url: answer.url })
       : errorResult("SIMULATOR_ERROR", text, false);
@@ -121,7 +122,7 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
 
   async function forward(tool: string, projectId: string, args: Record<string, unknown>, changes: boolean, timeoutMs: number, signal?: AbortSignal): Promise<ToolResult> {
     const answer = await client.call(projectId, tool, args, { changes, timeoutMs, signal });
-    return forwardedResult(tool, answer);
+    return forwardedResult(tool, answer, changes);
   }
 
   server.registerTool(
