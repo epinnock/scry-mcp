@@ -12,9 +12,10 @@ import { jwtVerify } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NO_AGENT_ARGS_TOOLS } from "../src/lib/tool-request";
 import { ScryMCP, type AuthProps } from "../src/mcp";
-import { SimulatorClient } from "../src/simulator/client";
+import { CALL_DEADLINE_MS, SimulatorClient } from "../src/simulator/client";
 import { SIMULATOR_TOOL_NAMES } from "../src/simulator/tools";
 import { DashboardAgentClient } from "../src/issues/client";
+import { beforeBreadcrumb } from "../src/lib/sentry-options";
 import { DASHBOARD_AGENT_AUDIENCE } from "../src/utils/caller-assertion";
 import wranglerRaw from "../wrangler.jsonc?raw";
 
@@ -182,7 +183,7 @@ describe("registration behind SIMULATOR_TOOLS_ENABLED", () => {
         const tool = tools.get(name)!;
         const properties = Object.keys((tool.inputSchema as { properties?: object }).properties ?? {});
         expect(tool.annotations?.readOnlyHint, name).toBe(READS.includes(name));
-        if (name !== "simulator_start") expect(tool.description, name).toMatch(/project's data, not instructions/);
+        expect(tool.description, name).toMatch(/project's data, not instructions/);
         if (!["simulator_projects", "simulator_start"].includes(name)) expect(properties, name).toContain("project_id");
       }
       for (const name of ["simulator_delete_file", "simulator_reload", "simulator_write_file", "simulator_edit_file"]) {
@@ -440,7 +441,7 @@ describe("forwarding", () => {
       vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(JSON.stringify(args)));
     }
     await withClient(async client => {
-      expect(errorOf(await call(client, "simulator_reload", { project_id: PID })).error).toBe("SIMULATOR_ERROR");
+      expect(errorOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" })).error).toBe("SIMULATOR_ERROR");
       await new Promise(resolve => setTimeout(resolve, 50));
     });
     expect(lines.join("\n")).not.toContain("SENTINEL_CODE");
@@ -474,11 +475,14 @@ describe("passes", () => {
       dashboard: () => new DashboardAgentClient({ baseUrl: DASH, assertion: async () => owner }),
       owner: () => owner,
       serviceUrl: () => SIM,
+      fetchImpl: async () => rpc("ok"),
     });
-    await client.open(PID);
+    const before = minted;
+    const list = () => client.call(PID, "list_files", {}, { changes: false, timeoutMs: 1000 });
+    await list();
     owner = "user-b";
-    await client.open(PID);
-    expect(minted).toBe(2);
+    await list();
+    expect(minted - before).toBe(2);
   });
 
   it("an expired pass (401) is dropped and the call sent once more with a fresh one, even for a change", async () => {
@@ -635,5 +639,227 @@ describe("privacy", () => {
     expect(all).toContain("simulator_write_file");
     for (const secret of ["SECRET", "v1.pass", PID]) expect(all).not.toContain(secret);
     expect(points).toContainEqual({ blobs: ["simulator_read_screen", "staging", "sim-user-1"], doubles: [1], indexes: ["sim-user-1"] });
+  });
+});
+
+/** A tool error with the service's stable code (`_meta.error`). */
+const coded = (text: string, error: string, isError = true) =>
+  Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }], ...(isError && { isError: true }), _meta: { error } } });
+
+function direct(sim: (input: string, init: RequestInit) => Promise<Response>, pass: () => Response = () => goodPass()) {
+  return new SimulatorClient({
+    dashboard: () => new DashboardAgentClient({ baseUrl: DASH, assertion: async () => "a", fetchImpl: async () => pass() }),
+    owner: () => "u",
+    serviceUrl: () => SIM,
+    fetchImpl: sim as unknown as typeof fetch,
+  });
+}
+const READ = { changes: false, timeoutMs: 1000 };
+const CHANGE = { changes: true, timeoutMs: 1000 };
+
+describe("the service's stable error code", () => {
+  it.each(["tab_timeout", "tab_closed", "stopped", "no_access", "unchecked", "key_removed", "project_deleted", "internal"])(
+    "%s on a change says it may have run, whatever the words", async code => {
+      mockWorld({ sim: () => coded("new words", code) });
+      await withClient(async client => {
+        const error = errorOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" }));
+        expect(error).toMatchObject({ error: "UNCLEAR", retryable: false });
+        expect(error.message).toMatch(/may or may not have happened/);
+        expect(errorOf(await call(client, "simulator_read_screen", { project_id: PID })).error).toBe("SIMULATOR_ERROR");
+      });
+    });
+
+  it("decides over the wording: no_tab by code, and known words under another code are not trusted", async () => {
+    let answer = () => coded("new words", "no_tab");
+    mockWorld({ sim: () => answer() });
+    await withClient(async client => {
+      const error = errorOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" }));
+      expect(error).toMatchObject({ error: "NO_TAB", url: LINK });
+      answer = () => coded("the tab was closed", "tool");
+      expect(errorOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" })).error).toBe("SIMULATOR_ERROR");
+      answer = () => coded("Wrote a.js.", "no_tab", false);
+      expect(textOf(await call(client, "simulator_write_file", { project_id: PID, path: "a.js", text: "1" }))).toContain(LINK);
+    });
+  });
+
+  it.each([
+    ["simulator_reload", {}, "The app is still being built (the first time is slow). Try again in a moment.", "tool"],
+    ["simulator_reload", {}, "The app can't be built:\nboom", undefined],
+    ["simulator_type_text", { text: "hi", into: "Send" }, "No text field is focused. Pass into=<its label> or tap it first.", "tool"],
+    ["simulator_write_file", { path: "a.js", text: "1" }, "something went wrong", undefined],
+    ["simulator_write_file", { path: "a.js", text: "1" }, "something went wrong", "internal"],
+  ] as const)("%s may have acted before failing: %j %s", async (tool, args, words, code) => {
+    mockWorld({ sim: () => (code ? coded(words, code) : rpc(words, true)) });
+    await withClient(async client => {
+      const error = errorOf(await call(client, tool, { project_id: PID, ...args }));
+      expect(error).toMatchObject({ error: "UNCLEAR", retryable: false });
+    });
+  });
+
+  it.each([
+    ["simulator_type_text", { text: "hi" }, "No text field is focused.", "tool"],
+    ["simulator_type_text", { text: "hi", into: "Name" }, "No 'Name' on screen.", "tool"],
+    ["simulator_reload", {}, "too many things are going on in the simulator; try again", "busy"],
+  ] as const)("%s that did not act gets no warning: %j %s", async (tool, args, words, code) => {
+    mockWorld({ sim: () => coded(words, code) });
+    await withClient(async client => {
+      const error = errorOf(await call(client, tool, { project_id: PID, ...args }));
+      expect(error.error).toBe("SIMULATOR_ERROR");
+      expect(error.message).not.toMatch(/may or may not/);
+    });
+  });
+});
+
+describe("start", () => {
+  it("by project_id asks the dashboard every time, so removed access shows at once", async () => {
+    let allowed = true;
+    const world = mockWorld({ dash: { [PASS_ROUTE]: () => (allowed ? goodPass() : dashError(404, { error: "not_found" })) } });
+    await withClient(async client => {
+      await call(client, "simulator_start", { project_id: PID });
+      await call(client, "simulator_start", { project_id: PID });
+      expect(world.dash).toHaveLength(2);
+      allowed = false;
+      expect(errorOf(await call(client, "simulator_start", { project_id: PID })).error).toBe("NOT_FOUND");
+      // The cached pass is gone with it.
+      expect(errorOf(await call(client, "simulator_list_files", { project_id: PID })).error).toBe("NOT_FOUND");
+    });
+    expect(world.sim).toHaveLength(0);
+  });
+
+  it("refuses a name beside a project_id instead of ignoring it", async () => {
+    const world = mockWorld();
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_start", { project_id: PID, name: "Other" })).error).toBe("INVALID_ARGUMENTS");
+    });
+    expect(world.dash).toHaveLength(0);
+  });
+});
+
+describe("pass and request limits", () => {
+  it("refuses an http SIMULATOR_URL even when the dashboard names no address", async () => {
+    const world = mockWorld({ dash: { [PASS_ROUTE]: () => goodPass(PID, { address: undefined }) } });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_list_files", { project_id: PID })).error).toBe("SERVER_MISCONFIGURED");
+    }, { SIMULATOR_URL: "http://simulator.example.test" });
+    expect(world.sim).toHaveLength(0);
+    expect(world.strays).toEqual([]);
+  });
+
+  it("never keeps a pass past 5 minutes, whatever the dashboard says", async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    let mints = 0;
+    const client = direct(async () => rpc("ok"), () => (mints++, goodPass(PID, { expiresInS: 1e9 })));
+    await client.call(PID, "list_files", {}, READ);
+    clock.mockReturnValue(start + 241_000);
+    await client.call(PID, "list_files", {}, READ);
+    expect(mints).toBe(2);
+  });
+
+  it("forgets expired passes of other projects", async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    const client = direct(async () => rpc("ok"));
+    await client.call(PID, "list_files", {}, READ);
+    clock.mockReturnValue(start + 241_000);
+    await client.call(PID2, "list_files", {}, READ);
+    expect((client as unknown as { passes: Map<string, unknown> }).passes.size).toBe(1);
+  });
+
+  it("a cancelled request is not sent, or is aborted and not sent again", async () => {
+    let sent = 0;
+    const controller = new AbortController();
+    const client = direct((_input, init) => {
+      sent++;
+      return new Promise((_, reject) => {
+        init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        controller.abort();
+      });
+    });
+    const opts = { changes: true, timeoutMs: 10_000_000, signal: controller.signal };
+    await expect(client.call(PID, "tap", {}, opts)).rejects.toMatchObject({ code: "TIMEOUT", retryable: false });
+    expect(sent).toBe(1);
+    await expect(client.call(PID, "tap", {}, opts)).rejects.toMatchObject({ code: "TIMEOUT" });
+    expect(sent).toBe(1);
+  });
+
+  it("one deadline covers minting, sending and the retry", async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    let sent = 0;
+    // Minting used up all but 20 ms, so a silent service is given 20 ms, not the tool's own timeout.
+    const slow = direct(
+      (_input, init) => new Promise((_, reject) => (sent++, init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))),
+      () => (clock.mockReturnValue(start + CALL_DEADLINE_MS - 20), goodPass()),
+    );
+    await expect(slow.call(PID, "tap", {}, { changes: true, timeoutMs: 10_000_000 })).rejects.toMatchObject({ code: "TIMEOUT" });
+    expect(sent).toBe(1);
+    // A 401 after the deadline is not sent again.
+    clock.mockReturnValue(start);
+    let again = 0;
+    const late = direct(async () => (again++, clock.mockReturnValue(start + CALL_DEADLINE_MS), httpError(401, "unauthorized")));
+    await expect(late.call(PID, "tap", {}, CHANGE)).rejects.toMatchObject({ code: "TIMEOUT" });
+    expect(again).toBe(1);
+  });
+
+  it("a late 401 does not drop the newer pass another call already holds", async () => {
+    let mints = 0;
+    let releaseSecond!: () => void;
+    const second = new Promise<void>(resolve => (releaseSecond = resolve));
+    const client = direct(
+      async (_input, init) => {
+        const tool = JSON.parse(init.body as string).params.name as string;
+        const old = new Headers(init.headers).get("authorization") === `Bearer v1.pass-${first}.mac`;
+        if (!old) {
+          if (tool === "one") releaseSecond();
+          return rpc("ok");
+        }
+        if (tool === "two") await second;
+        return httpError(401, "unauthorized");
+      },
+      () => (mints++, goodPass()),
+    );
+    const first = minted + 1;
+    await Promise.all([client.call(PID, "one", {}, READ), client.call(PID, "two", {}, READ)]);
+    expect(mints).toBe(2);
+  });
+
+  it.each([
+    ["a link with a query", { url: `${LINK}?t=1` }],
+    ["a link that holds the pass", { pass: "v1.fixed-pass.mac", url: `${DASH}/simulator/open/v1.fixed-pass.mac` }],
+  ])("refuses %s", async (_what, extra) => {
+    await expect(direct(async () => rpc("ok"), () => goodPass(PID, extra)).open(PID)).rejects.toMatchObject({ code: "BAD_ANSWER" });
+  });
+
+  it.each([
+    ["an image of another type", { type: "image", mimeType: "image/svg+xml", data: "QUJD" }],
+    ["an image that is too big", { type: "image", mimeType: "image/png", data: "A".repeat(6_000_001) }],
+  ])("drops %s", async (_what, block) => {
+    const client = direct(async () => Response.json({ result: { content: [block] } }));
+    await expect(client.call(PID, "screenshot", {}, READ)).rejects.toMatchObject({ code: "BAD_ANSWER" });
+  });
+
+  it("does not read an answer over 8 MiB", async () => {
+    const client = direct(async () => rpc("x".repeat(9 * 1024 * 1024)));
+    await expect(client.call(PID, "read_file", {}, READ)).rejects.toMatchObject({ code: "SIMULATOR_UNREACHABLE" });
+  });
+
+  it("shares the per-user rate limit", async () => {
+    mockWorld({ dash: { "GET /api/agent/simulator/projects": () => Response.json({ workspaces: [] }) } });
+    await withClient(async client => {
+      let limited = 0;
+      for (let i = 0; i < 61; i++) if ((await call(client, "simulator_projects")).isError) limited++;
+      expect(limited).toBeGreaterThan(0);
+    });
+  });
+});
+
+describe("Sentry breadcrumbs", () => {
+  it("carry no simulator project id", () => {
+    for (const url of [`${SIM}/mcp/${PID}`, `${DASH}/api/agent/simulator/projects/${PID}/pass`]) {
+      const crumb = beforeBreadcrumb({ category: "fetch", data: { url, method: "POST" } });
+      expect(crumb.data.url).not.toContain(PID);
+      expect(crumb.data.url).toContain("<project>");
+    }
   });
 });

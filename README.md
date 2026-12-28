@@ -162,6 +162,8 @@ dashboard's `browser-simulator` switch and workspace roles decide who may. The o
   and redirects are not followed.
 - A call is sent again only after a 401 (it did not run). After a timeout, dropped connection or 5xx a changing call
   says it may have run and is not repeated.
+- A failure the service reports after it may have acted (by its `_meta.error` code, its words only when there is
+  none) is `UNCLEAR`. `simulator_start` with a `project_id` always asks the dashboard again.
 - Files are written one at a time; the hosted server cannot read a local folder.
 - The tools are in `NO_AGENT_ARGS_TOOLS`; no log line or analytics event carries an argument, a file path, screen
   text or a pass.

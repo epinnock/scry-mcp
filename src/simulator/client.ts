@@ -50,6 +50,8 @@ export type SimulatorContent = { type: "text"; text: string } | { type: "image";
 export interface SimulatorAnswer {
   isError: boolean;
   content: SimulatorContent[];
+  /** The service's stable word for a failure (or for "nothing was drawn"); "" when it sends none. */
+  code: string;
   /** The person's link to this project. */
   url: string;
 }
@@ -241,9 +243,9 @@ export class SimulatorClient {
 
   private async pass(projectId: string): Promise<Pass> {
     const key = `${this.owner()}\n${projectId}`;
+    for (const [other, p] of this.passes) if (this.now() >= p.refreshAtMs) this.passes.delete(other);
     const cached = this.passes.get(key);
-    if (cached && this.now() < cached.refreshAtMs) return cached;
-    this.passes.delete(key);
+    if (cached) return cached;
     let pending = this.pending.get(key);
     if (!pending) {
       pending = this.mint(projectId, key).finally(() => this.pending.delete(key));
@@ -275,7 +277,10 @@ export class SimulatorClient {
   /** The project's name and link, after the dashboard agreed this person may change it. */
   async open(projectId: string): Promise<{ id: string; name: string; url: string }> {
     this.checkProjectId(projectId);
-    const { name, url } = await this.pass(projectId);
+    // Always asked afresh: a cached pass would still answer after the person's access was removed.
+    const key = `${this.owner()}\n${projectId}`;
+    this.passes.delete(key);
+    const { name, url } = await this.mint(projectId, key);
     return { id: projectId, name, url };
   }
 
@@ -405,5 +410,6 @@ function readAnswer(text: string, pass: Pass, unsure: string): SimulatorAnswer {
     }
   }
   if (content.length === 0) throw bad();
-  return { isError: result.isError === true, content, url: pass.url };
+  const code = record(result._meta).error;
+  return { isError: result.isError === true, content, code: typeof code === "string" ? code : "", url: pass.url };
 }

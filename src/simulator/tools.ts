@@ -88,15 +88,15 @@ const annotations = (kind: Kind) => ({
 });
 
 /** The service's answer as this server's: the link added where a tab is missing, failures under a fixed code. */
-function forwardedResult(tool: string, answer: SimulatorAnswer, changes: boolean): ToolResult {
+function forwardedResult(tool: string, args: Record<string, unknown>, answer: SimulatorAnswer, changes: boolean): ToolResult {
   const text = answer.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
   if (answer.isError) {
-    if (changes && isUnclearError(text)) return errorResult("UNCLEAR", `${text}${UNSURE}`, false);
-    return isNoTabError(text)
+    if (changes && isUnclearError(tool, args, answer.code, text)) return errorResult("UNCLEAR", `${text}${UNSURE}`, false);
+    return isNoTabError(answer.code, text)
       ? errorResult("NO_TAB", `${text}. ${openLinkHint(answer.url)}`, true, { url: answer.url })
       : errorResult("SIMULATOR_ERROR", text, false);
   }
-  const closed = (tool === "status" && isClosedStatus(text)) || (["write_file", "edit_file", "delete_file"].includes(tool) && wasNotDrawn(text));
+  const closed = (tool === "status" && isClosedStatus(text)) || (["write_file", "edit_file", "delete_file"].includes(tool) && wasNotDrawn(answer.code, text));
   return closed ? { content: [...answer.content, { type: "text", text: openLinkHint(answer.url) }] } : { content: answer.content };
 }
 
@@ -122,7 +122,7 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
 
   async function forward(tool: string, projectId: string, args: Record<string, unknown>, changes: boolean, timeoutMs: number, signal?: AbortSignal): Promise<ToolResult> {
     const answer = await client.call(projectId, tool, args, { changes, timeoutMs, signal });
-    return forwardedResult(tool, answer, changes);
+    return forwardedResult(tool, args, answer, changes);
   }
 
   server.registerTool(
@@ -146,6 +146,7 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
         "You get a link: give it to the person and ask them to open it and keep the tab open, because the app builds and runs in that tab.",
         "Then: simulator_status (wait_s 30), edit with simulator_write_file / simulator_edit_file, simulator_status again, then look with simulator_screenshot or simulator_read_screen.",
         "Files are written one by one; this server cannot read a folder on the person's computer.",
+        DATA_NOTE,
       ].join(" "),
       inputSchema: {
         project_id: z.string().optional().describe("Reopen this project. Leave out to create a new one."),
@@ -159,6 +160,9 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
       run("simulator_start", async () => {
         if (!project_id && !name?.trim()) {
           return errorResult("INVALID_ARGUMENTS", "Give a name for a new project, or a project_id to reopen one (simulator_projects lists them).", false);
+        }
+        if (project_id && name !== undefined) {
+          return errorResult("INVALID_ARGUMENTS", "Give either project_id (reopen) or name (create a new project), not both.", false);
         }
         const project = project_id
           ? await client.open(project_id)
