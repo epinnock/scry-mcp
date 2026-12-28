@@ -7,7 +7,8 @@
  *
  * Rules:
  * - A pass lives only in this object's memory, keyed by user and project, until 60 s before it expires.
- * - It is sent only to the host in `SIMULATOR_URL`, over https, and redirects are never followed.
+ * - It is sent only to the host in `SIMULATOR_URL`, over https, and redirects are never followed. An `address` in the
+ *   dashboard's answer is not used.
  * - A call is sent a second time only after an HTTP 401 (which means it did not run). A timeout, a dropped
  *   connection or a 5xx is reported, never repeated: the call may have run.
  * - No error message carries a pass, an argument, a file path or screen text.
@@ -255,18 +256,15 @@ export class SimulatorClient {
   }
 
   private async mint(projectId: string, key: string): Promise<Pass> {
-    const origin = this.origin();
+    // A server that is not set up asks for no pass.
+    this.origin();
     const answer = await this.dashboard(DASHBOARD_TIMEOUT_MS, c => c.simulatorPass(projectId));
     if (!answer.ok) throw dashboardRefusal(answer, true);
-    const { pass, address, expiresInS, url, name } = answer.data;
+    const { pass, expiresInS, url, name } = answer.data;
     const link = safeLink(url);
     // A header value: printable, no spaces.
     if (typeof pass !== "string" || !/^[\x21-\x7e]{8,4096}$/.test(pass) || !link || link.includes(pass)) {
       throw new SimulatorError("BAD_ANSWER", BAD_ANSWER);
-    }
-    if (address !== undefined && !String(address).startsWith(`${origin}/`)) {
-      // The dashboard and this server disagree about which simulator this is.
-      throw new SimulatorError("SERVER_MISCONFIGURED", MISCONFIGURED);
     }
     const lifeS = Math.min(PASS_MAX_LIFE_S, Number(expiresInS) || PASS_MAX_LIFE_S);
     const fresh = { pass, url: link, name: typeof name === "string" ? name : "", refreshAtMs: this.now() + lifeS * 1000 - PASS_REFRESH_MARGIN_MS };

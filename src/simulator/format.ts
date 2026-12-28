@@ -16,7 +16,7 @@ const NOT_DRAWN_WORDS = /The project is not open in a browser, so nothing was dr
 /** Whole-message or leading matches only, so app text quoted inside another error does not count. */
 const UNCLEAR_WORDS = /^(?:The simulator did not answer\b|(?:the tab was closed|stopped|you no longer have access to this project|this key was removed|this project was deleted|something went wrong)$)/;
 /** Codes that can come after the call was already under way. */
-const UNCLEAR_CODES = new Set(["tab_timeout", "tab_closed", "stopped", "no_access", "unchecked", "key_removed", "project_deleted", "internal"]);
+const UNCLEAR_CODES = new Set(["tab_timeout", "tab_closed", "stopped", "no_access", "unchecked", "key_removed", "project_deleted", "internal", "after_action"]);
 /** Refused before the tab was asked. */
 const NOT_RUN_CODES = new Set(["no_tab", "busy"]);
 

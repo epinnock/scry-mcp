@@ -156,9 +156,9 @@ describe("registration behind SIMULATOR_TOOLS_ENABLED", () => {
   it("is \"0\" in production and \"1\" on stage, with each tier's own simulator host", () => {
     const [prod, stage] = wranglerRaw.split('"staging": {');
     expect(prod).toContain('"SIMULATOR_TOOLS_ENABLED": "0"');
-    expect(prod).toContain('"SIMULATOR_URL": "https://simulator.scrymore.com"');
+    expect(prod).toContain('"SIMULATOR_URL": "https://scry-simulator.epinnock.workers.dev"');
     expect(stage).toContain('"SIMULATOR_TOOLS_ENABLED": "1"');
-    expect(stage).toContain('"SIMULATOR_URL": "https://simulator-stage.scrymore.com"');
+    expect(stage).toContain('"SIMULATOR_URL": "https://scry-simulator-stage.epinnock.workers.dev"');
   });
 
   it("off, unset or any value but \"1\": no simulator tool is listed and nothing is fetched", async () => {
@@ -501,16 +501,22 @@ describe("passes", () => {
     expect(world.sim).toHaveLength(2);
   });
 
-  it("is refused when the dashboard names another host, or SIMULATOR_URL is not https", async () => {
-    let world = mockWorld({ dash: { [PASS_ROUTE]: () => goodPass(PID, { address: `https://evil.example.test/mcp/${PID}` }) } });
-    await withClient(async client => {
-      expect(errorOf(await call(client, "simulator_list_files", { project_id: PID })).error).toBe("SERVER_MISCONFIGURED");
-    });
-    expect(world.sim).toHaveLength(0);
-    expect(world.strays).toEqual([]);
+  it("goes only to SIMULATOR_URL, whatever address the dashboard names", async () => {
+    for (const address of [`https://evil.example.test/mcp/${PID}`, `https://public.example.test/mcp/${PID}`, `http://evil.example.test/x`, undefined]) {
+      vi.restoreAllMocks();
+      const world = mockWorld({ dash: { [PASS_ROUTE]: () => goodPass(PID, { address }) } });
+      await withClient(async client => {
+        expect(textOf(await call(client, "simulator_list_files", { project_id: PID }))).toBe("ok");
+      });
+      expect(world.sim.map(r => r.url)).toEqual([`${SIM}/mcp/${PID}`]);
+      expect(world.strays).toEqual([]);
+    }
+  });
+
+  it("is refused when SIMULATOR_URL is not https", async () => {
     for (const SIMULATOR_URL of ["http://simulator.example.test", "", undefined]) {
       vi.restoreAllMocks();
-      world = mockWorld();
+      const world = mockWorld();
       await withClient(async client => {
         expect(errorOf(await call(client, "simulator_list_files", { project_id: PID })).error).toBe("SERVER_MISCONFIGURED");
       }, { SIMULATOR_URL });
@@ -724,6 +730,22 @@ describe("the tab's own timeout", () => {
       expect(world.sim).toHaveLength(1);
       expect(errorOf(await call(client, "simulator_read_screen", { project_id: PID })).error).toBe("SIMULATOR_ERROR");
     });
+  });
+});
+
+describe("after_action: the action was sent before the error", () => {
+  it.each([
+    ["simulator_tap", { label: "Go" }],
+    ["simulator_swipe", { from_x: 1, from_y: 2, to_x: 3, to_y: 4 }],
+    ["simulator_type_text", { text: "hi" }],
+  ] as const)("%s says it may have happened and to look at the screen first", async (tool, args) => {
+    const world = mockWorld({ sim: () => coded("The app is still being built", "after_action") });
+    await withClient(async client => {
+      const error = errorOf(await call(client, tool, { project_id: PID, ...args }));
+      expect(error).toMatchObject({ error: "UNCLEAR", retryable: false });
+      expect(error.message).toMatch(/may or may not have happened: check with .*simulator_read_screen before doing it again/);
+    });
+    expect(world.sim).toHaveLength(1);
   });
 });
 
