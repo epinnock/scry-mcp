@@ -79,6 +79,8 @@ export interface SimulatorClientOptions {
 export const UNSURE = " It may or may not have happened: check with simulator_read_file or simulator_read_screen before doing it again.";
 const MISCONFIGURED = "The Scry MCP server is not set up for the browser simulator. Ask the operator.";
 const BAD_ANSWER = "Scry sent an answer this connector doesn't understand.";
+const UNREACHABLE =
+  "The simulator service could not be reached at its address. Nothing was done. Your project is not affected, so don't create another one; ask whoever runs Scry.";
 
 const isAbort = (e: unknown): boolean => e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError");
 
@@ -377,7 +379,9 @@ export class SimulatorClient {
     if (status === 403 && code === "read_only") throw make("READ_ONLY", "You can see this project but not change it. Nothing was done.");
     if (status === 403 && code === "unchecked") throw make("UNCHECKED", "Scry could not check your access just now. Nothing was done; try again.", true);
     if (status === 403) throw make("ACCESS_DENIED", "You do not have access to this project. Nothing was done.");
-    if (status === 404) throw make("NOT_FOUND", "The simulator has no such project. Nothing was done.");
+    // Only the service's own word says a project is missing. Any other 404 comes from an address that does not serve it.
+    if (status === 404 && code === "not_found") throw make("NOT_FOUND", "The simulator has no such project. Nothing was done.");
+    if (status === 404) throw make("SIMULATOR_UNREACHABLE", UNREACHABLE);
     if (status === 413) throw make("TOO_BIG", "The request is too big for the simulator. Nothing was done.");
     if (status === 429) throw make("RATE_LIMITED", "Too many calls to the simulator. Nothing was done; wait a minute.", true);
     throw make(`SIMULATOR_${status}`, `The simulator answered ${status}.${unsure}`, !unsure);

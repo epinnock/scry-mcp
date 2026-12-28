@@ -160,7 +160,9 @@ dashboard's `browser-simulator` switch and workspace roles decide who may. The o
 
 - The pass is kept only in memory, per user and project, until 60 s before it expires, sent only to `SIMULATOR_URL`,
   and redirects are not followed. `SIMULATOR_URL` is the service's server-to-server host; the links people open
-  come from the dashboard, and an `address` in its answer is not used.
+  come from the dashboard, and an `address` in its answer is not used. Only the origin of `SIMULATOR_URL` is used.
+  A project is reported missing only when the service says `not_found`; any other 404 says the service could not
+  be reached at its address.
 - A call is sent again only after a 401 (it did not run). After a timeout, dropped connection or 5xx a changing call
   says it may have run and is not repeated.
 - A failure the service reports after it may have acted (by its `_meta.error` code, its words only when there is

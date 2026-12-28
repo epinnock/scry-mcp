@@ -550,6 +550,35 @@ describe("refusals and unclear outcomes from the service", () => {
     expect(world.sim).toHaveLength(1);
   });
 
+  it.each([
+    ["a plain-text 404", "no"],
+    ["Cloudflare's 1042 text", "error code: 1042"],
+    ["an empty 404", ""],
+    ["another JSON code", JSON.stringify({ error: { code: "no_route" } })],
+  ])("%s means the service is not there, not that the project is gone", async (_what, body) => {
+    const world = mockWorld({ sim: () => new Response(body, { status: 404 }) });
+    await withClient(async client => {
+      const calls: Array<[string, object]> = [["simulator_list_files", {}], ["simulator_delete_file", { path: "a" }]];
+      for (const [name, args] of calls) {
+        const error = errorOf(await call(client, name, { project_id: PID, ...args }));
+        expect(error.error, name).toBe("SIMULATOR_UNREACHABLE");
+        expect(error.retryable, name).toBe(false);
+        expect(error.message, name).toMatch(/could not be reached at its address\. Nothing was done/);
+        expect(error.message, name).toMatch(/project is not affected, so don't create another one/);
+        expect(error.message, name).toMatch(/whoever runs Scry/);
+      }
+    });
+    expect(world.sim).toHaveLength(2);
+  });
+
+  it("uses only the origin of a SIMULATOR_URL that has a path", async () => {
+    const world = mockWorld({ sim: () => rpc("ok") });
+    await withClient(async client => {
+      await call(client, "simulator_list_files", { project_id: PID });
+    }, { SIMULATOR_URL: `${SIM}/some/path/?q=1#x` });
+    expect(world.sim.map(r => r.url)).toEqual([`${SIM}/mcp/${PID}`]);
+  });
+
   const unclear: Array<[string, Handler]> = [
     ["a 500", () => httpError(500, "x")],
     ["a timeout", () => Promise.reject(new DOMException("aborted", "AbortError"))],
