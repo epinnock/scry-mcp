@@ -140,6 +140,34 @@ your Scry account yet." (the dashboard's `agent-web` switch decides per account)
 carries a message body, an agent id or the ticket. Staging only; production has no `WEB_AGENT_MESSAGING` until the
 feature's Gate B. Source: `src/agents/`.
 
+### Browser simulator (stage; `SIMULATOR_TOOLS_ENABLED="1"`)
+
+An agent can start a browser simulator project (an Expo / React Native app in an iOS-style simulator) and build in
+it (feature simulator-mcp). The app builds and runs in the person's open tab, so the order is: start, give the person
+the link, status, edit, status, look.
+
+| Tool | What it does |
+|------|--------------|
+| `simulator_projects` | The user's workspaces and simulator projects, with `project_id` and link |
+| `simulator_start(project_id? \| name?, template?, workspace_id?)` | Reopens or creates (`starter` or `empty`) a project and returns the link to give the person |
+| `simulator_status(project_id, wait_s?)` | `closed`, `building`, `ready` or `failed` |
+| `simulator_list_files`, `_read_file`, `_write_file`, `_edit_file`, `_delete_file` | The project's files (work with the tab closed; nothing builds until it is open) |
+| `simulator_read_screen`, `_tap`, `_type_text`, `_press_key`, `_scroll`, `_swipe`, `_wait_for`, `_screenshot`, `_app_errors`, `_reload` | The running app in the person's tab; screenshots are MCP images |
+
+Projects and passes come from the dashboard (`/api/agent/simulator/*`, the signed `X-Scry-Caller` hop); the
+dashboard's `browser-simulator` switch and workspace roles decide who may. The other tools go to
+`POST <SIMULATOR_URL>/mcp/<project_id>` with a 300 s pass for that project.
+
+- The pass is kept only in memory, per user and project, until 60 s before it expires, sent only to `SIMULATOR_URL`,
+  and redirects are not followed.
+- A call is sent again only after a 401 (it did not run). After a timeout, dropped connection or 5xx a changing call
+  says it may have run and is not repeated.
+- Files are written one at a time; the hosted server cannot read a local folder.
+- The tools are in `NO_AGENT_ARGS_TOOLS`; no log line or analytics event carries an argument, a file path, screen
+  text or a pass.
+
+Production has `SIMULATOR_TOOLS_ENABLED="0"`; any value but `"1"` leaves the tools unlisted. Source: `src/simulator/`.
+
 ## Usage analytics
 
 Each tool handler invocation records one Workers Analytics Engine data point for

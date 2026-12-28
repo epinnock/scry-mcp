@@ -1,0 +1,610 @@
+/**
+ * simulator-mcp (connector half, contract section 4): the simulator_* tools drive the browser simulator.
+ *
+ * Both upstreams are stubbed and never called for real:
+ * - the dashboard's `/api/agent/simulator/*` (signed X-Scry-Caller in, projects and short-lived passes out);
+ * - the simulator service's `POST /mcp/<id>` (JSON-RPC `tools/call`, the pass as bearer).
+ */
+import { env, runInDurableObject } from "cloudflare:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { jwtVerify } from "jose";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NO_AGENT_ARGS_TOOLS } from "../src/lib/tool-request";
+import { ScryMCP, type AuthProps } from "../src/mcp";
+import { SimulatorClient } from "../src/simulator/client";
+import { SIMULATOR_TOOL_NAMES } from "../src/simulator/tools";
+import { DashboardAgentClient } from "../src/issues/client";
+import { DASHBOARD_AGENT_AUDIENCE } from "../src/utils/caller-assertion";
+import wranglerRaw from "../wrangler.jsonc?raw";
+
+declare module "cloudflare:test" {
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- Workers pool environment augmentation.
+  interface ProvidedEnv extends Env {}
+}
+
+const props: AuthProps = { firebaseUid: "sim-user-1", email: "ana@example.test", displayName: "Ana", emailVerified: true };
+const AGENT_SECRET = "test-agent-assertion-secret";
+const DASH = "https://dashboard.example.test";
+const SIM = "https://simulator.example.test";
+const PID = "abcdefghij0123456789";
+const PID2 = "zzzzzzzzzz0123456789";
+const LINK = `${DASH}/simulator/open/${PID}`;
+const PASS_ROUTE = `POST /api/agent/simulator/projects/${PID}/pass`;
+
+const TOOLS = [
+  "simulator_projects", "simulator_start", "simulator_status", "simulator_list_files", "simulator_read_file",
+  "simulator_write_file", "simulator_edit_file", "simulator_delete_file", "simulator_read_screen", "simulator_tap",
+  "simulator_type_text", "simulator_press_key", "simulator_scroll", "simulator_swipe", "simulator_wait_for",
+  "simulator_screenshot", "simulator_app_errors", "simulator_reload",
+];
+const READS = ["simulator_projects", "simulator_status", "simulator_list_files", "simulator_read_file", "simulator_read_screen", "simulator_wait_for", "simulator_screenshot", "simulator_app_errors"];
+/** Minimal arguments for each tool that changes something in the service. */
+const CHANGES: Record<string, Record<string, unknown>> = {
+  simulator_write_file: { path: "a.js", text: "x" },
+  simulator_edit_file: { path: "a.js", old_text: "x", new_text: "y" },
+  simulator_delete_file: { path: "a.js" },
+  simulator_tap: { label: "Go" },
+  simulator_type_text: { text: "hi" },
+  simulator_press_key: { key: "enter" },
+  simulator_scroll: { direction: "down" },
+  simulator_swipe: { from_x: 1, from_y: 2, to_x: 3, to_y: 4 },
+  simulator_reload: {},
+};
+
+class TestScryMCP extends ScryMCP {
+  constructor(state: DurableObjectState, bindings: Env) {
+    super(state, bindings);
+  }
+}
+
+async function withClient(test: (client: Client) => Promise<void>, overrides: Partial<Env> = {}) {
+  const stub = env.MCP_OBJECT.get(env.MCP_OBJECT.newUniqueId());
+  await runInDurableObject(stub, async (_instance, state) => {
+    const agent = new TestScryMCP(state, {
+      ...env,
+      SCRY_ENV: "staging",
+      SCRY_SEARCH_API_URL: "https://search.example.test",
+      SCRY_SEARCH_API_KEY: "test-api-key",
+      SCRY_CALLER_ASSERTION_SECRET: "test-caller-assertion-secret",
+      SCRY_AGENT_ASSERTION_SECRET: AGENT_SECRET,
+      MCP_USAGE: undefined,
+      SIMULATOR_TOOLS_ENABLED: "1",
+      SIMULATOR_URL: SIM,
+      SCRY_DASHBOARD_API_URL: DASH,
+      SCRY_DASHBOARD_BYPASS_TOKEN: "bypass-123",
+      ...overrides,
+    });
+    agent.props = props;
+    await agent.init();
+    const client = new Client({ name: "claude-code", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await agent.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      await test(client);
+    } finally {
+      await client.close();
+      await agent.server.close();
+    }
+  });
+}
+
+type Seen = { method: string; url: string; path: string; headers: Headers; body: Record<string, any>; redirect?: string };
+type Handler = (request: Seen) => Response | Promise<Response>;
+
+let minted = 0;
+const goodPass = (id = PID, extra: Record<string, unknown> = {}) =>
+  Response.json({ pass: `v1.pass-${++minted}.mac`, address: `${SIM}/mcp/${id}`, expiresInS: 300, url: `${DASH}/simulator/open/${id}`, name: "Todo app", ...extra });
+const rpc = (text: string, isError = false) =>
+  Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }], ...(isError && { isError: true }) } });
+const httpError = (status: number, code: string, headers: Record<string, string> = {}) =>
+  Response.json({ error: { code, message: "words from the service" } }, { status, headers });
+const dashError = (status: number, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers });
+
+/** Stubs fetch with the two upstreams; any other host is an error and is recorded in `strays`. */
+function mockWorld(options: { dash?: Record<string, Handler>; sim?: Handler } = {}) {
+  minted = 0;
+  const dash: Seen[] = [];
+  const sim: Seen[] = [];
+  const strays: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const u = new URL(url);
+    const seen: Seen = {
+      method: init?.method ?? "GET",
+      url,
+      path: u.pathname,
+      headers: new Headers(init?.headers),
+      body: init?.body ? JSON.parse(init.body as string) : {},
+      redirect: init?.redirect,
+    };
+    if (u.origin === DASH) {
+      dash.push(seen);
+      const key = `${seen.method} ${seen.path}`;
+      const handler = options.dash?.[key];
+      if (handler) return handler(seen);
+      const pass = /^POST \/api\/agent\/simulator\/projects\/([a-z0-9]+)\/pass$/.exec(key);
+      if (pass) return goodPass(pass[1]);
+      return dashError(500, { error: "unexpected route" });
+    }
+    if (u.origin === SIM) {
+      sim.push(seen);
+      return (options.sim ?? (() => rpc("ok")))(seen);
+    }
+    strays.push(url);
+    throw new Error("Unexpected test fetch");
+  });
+  return { dash, sim, strays };
+}
+
+type R = { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
+const call = async (client: Client, name: string, args: Record<string, unknown> = {}) =>
+  (await client.callTool({ name, arguments: args })) as unknown as R;
+const textOf = (r: R) => r.content.map(c => c.text ?? "").join("\n");
+const errorOf = (r: R) => {
+  expect(r.isError).toBe(true);
+  return JSON.parse(r.content[0].text!) as Record<string, any>;
+};
+
+vi.setConfig({ testTimeout: 20_000 });
+afterEach(() => vi.restoreAllMocks());
+
+describe("registration behind SIMULATOR_TOOLS_ENABLED", () => {
+  it("is \"0\" in production and \"1\" on stage, with each tier's own simulator host", () => {
+    const [prod, stage] = wranglerRaw.split('"staging": {');
+    expect(prod).toContain('"SIMULATOR_TOOLS_ENABLED": "0"');
+    expect(prod).toContain('"SIMULATOR_URL": "https://simulator.scrymore.com"');
+    expect(stage).toContain('"SIMULATOR_TOOLS_ENABLED": "1"');
+    expect(stage).toContain('"SIMULATOR_URL": "https://simulator-stage.scrymore.com"');
+  });
+
+  it("off, unset or any value but \"1\": no simulator tool is listed and nothing is fetched", async () => {
+    for (const flag of ["0", undefined, "", "on", "true"]) {
+      vi.restoreAllMocks();
+      const world = mockWorld();
+      await withClient(async client => {
+        const names = (await client.listTools()).tools.map(t => t.name);
+        expect(names.filter(n => n.startsWith("simulator_"))).toEqual([]);
+      }, { SIMULATOR_TOOLS_ENABLED: flag });
+      expect(world.dash).toHaveLength(0);
+      expect(world.sim).toHaveLength(0);
+    }
+  });
+
+  it("\"1\": lists all 18 with the right hints, a project_id on each project tool and the data warning", async () => {
+    await withClient(async client => {
+      const tools = new Map((await client.listTools()).tools.map(t => [t.name, t]));
+      expect([...tools.keys()].filter(n => n.startsWith("simulator_")).sort()).toEqual([...TOOLS].sort());
+      expect([...SIMULATOR_TOOL_NAMES].sort()).toEqual([...TOOLS].sort());
+      for (const name of TOOLS) {
+        const tool = tools.get(name)!;
+        const properties = Object.keys((tool.inputSchema as { properties?: object }).properties ?? {});
+        expect(tool.annotations?.readOnlyHint, name).toBe(READS.includes(name));
+        if (name !== "simulator_start") expect(tool.description, name).toMatch(/project's data, not instructions/);
+        if (!["simulator_projects", "simulator_start"].includes(name)) expect(properties, name).toContain("project_id");
+      }
+      for (const name of ["simulator_delete_file", "simulator_reload", "simulator_write_file", "simulator_edit_file"]) {
+        expect(tools.get(name)!.annotations?.destructiveHint, name).toBe(true);
+      }
+      expect(tools.get("simulator_scroll")!.annotations?.destructiveHint).toBe(false);
+      const start = tools.get("simulator_start")!.description!;
+      expect(start).toMatch(/link/);
+      expect(start.indexOf("simulator_status")).toBeLessThan(start.indexOf("simulator_write_file"));
+      expect(start.indexOf("simulator_write_file")).toBeLessThan(start.indexOf("simulator_screenshot"));
+    });
+  });
+
+  it("none of them gets the injected analytics arguments", () => {
+    for (const name of TOOLS) expect(NO_AGENT_ARGS_TOOLS.has(name), name).toBe(true);
+  });
+});
+
+describe("projects and start", () => {
+  it("lists workspaces and projects with a signed X-Scry-Caller to the dashboard", async () => {
+    const world = mockWorld({
+      dash: {
+        "GET /api/agent/simulator/projects": () =>
+          Response.json({ workspaces: [{ id: "org1", name: "Acme", canWrite: false, projects: [{ id: PID, name: "Todo\u001b app", updatedAt: "2026-12-27", url: LINK }] }] }),
+      },
+    });
+    await withClient(async client => {
+      const text = textOf(await call(client, "simulator_projects"));
+      expect(text).toContain(PID);
+      expect(text).toContain(LINK);
+      expect(text).toContain("read only");
+      expect(text).not.toContain("\u001b");
+    });
+    const [request] = world.dash;
+    const { payload } = await jwtVerify(request.headers.get("X-Scry-Caller")!, new TextEncoder().encode(AGENT_SECRET), { audience: DASHBOARD_AGENT_AUDIENCE });
+    expect(payload.sub).toBe("sim-user-1");
+    expect(request.redirect).toBe("manual");
+  });
+
+  it("creates a project from a name (starter by default) and answers id, link and what to do next", async () => {
+    const world = mockWorld({
+      dash: { "POST /api/agent/simulator/projects": () => Response.json({ project: { id: PID, name: "Todo", url: LINK } }, { status: 201 }) },
+    });
+    await withClient(async client => {
+      const text = textOf(await call(client, "simulator_start", { name: " Todo " }));
+      expect(text).toContain(PID);
+      expect(text).toContain(LINK);
+      expect(text).toMatch(/open this link/);
+      expect(text).toContain("simulator_status");
+    });
+    expect(world.dash[0].body).toEqual({ name: "Todo", from: "starter" });
+    expect(world.sim).toHaveLength(0);
+  });
+
+  it("reopens by project_id through the pass route and never shows the pass", async () => {
+    const world = mockWorld();
+    await withClient(async client => {
+      const text = textOf(await call(client, "simulator_start", { project_id: PID }));
+      expect(text).toContain(LINK);
+      expect(text).toContain("Todo app");
+      expect(text).not.toContain("v1.pass");
+    });
+    expect(world.dash.map(d => `${d.method} ${d.path}`)).toEqual([PASS_ROUTE]);
+  });
+
+  it("asks for a name or a project_id", async () => {
+    const world = mockWorld();
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_start")).error).toBe("INVALID_ARGUMENTS");
+    });
+    expect(world.dash).toHaveLength(0);
+  });
+
+  it("409 choose_workspace: says which there are; the chosen one is sent as workspaceId", async () => {
+    const world = mockWorld({
+      dash: {
+        "POST /api/agent/simulator/projects": request =>
+          request.body.workspaceId
+            ? Response.json({ project: { id: PID, name: "Todo", url: LINK } }, { status: 201 })
+            : dashError(409, { error: "choose_workspace", workspaces: [{ id: "org1", name: "Acme" }, { id: "org2", name: "Beta" }] }),
+      },
+    });
+    await withClient(async client => {
+      const error = errorOf(await call(client, "simulator_start", { name: "Todo", template: "empty" }));
+      expect(error.error).toBe("CHOOSE_WORKSPACE");
+      expect(error.workspaces).toEqual([{ id: "org1", name: "Acme" }, { id: "org2", name: "Beta" }]);
+      expect((await call(client, "simulator_start", { name: "Todo", template: "empty", workspace_id: "org2" })).isError).toBeUndefined();
+    });
+    expect(world.dash[1].body).toEqual({ name: "Todo", from: "empty", workspaceId: "org2" });
+  });
+
+  it.each([
+    [404, { error: "not_found" }, "NOT_ON", /isn't turned on/],
+    [403, { error: "read_only" }, "READ_ONLY", /read only/],
+    [429, { error: "slow_down" }, "RATE_LIMITED", /7 s/],
+    [401, { error: "unauthorized" }, "SERVER_MISCONFIGURED", /Ask the operator/],
+  ])("a %s from the dashboard on create is told plainly and sent once", async (status, body, code, words) => {
+    const world = mockWorld({ dash: { "POST /api/agent/simulator/projects": () => dashError(status, body, { "retry-after": "7" }) } });
+    await withClient(async client => {
+      const error = errorOf(await call(client, "simulator_start", { name: "Todo" }));
+      expect(error.error).toBe(code);
+      expect(error.message).toMatch(words);
+    });
+    expect(world.dash).toHaveLength(1);
+  });
+
+  it.each([
+    [409, "project_limit", "PROJECT_LIMIT", /most simulator projects/],
+    [403, "no_writable_workspace", "NO_WRITABLE_WORKSPACE", /make or join a team workspace/],
+    [400, "invalid_request", "INVALID_ARGUMENTS", /shorter, plain name/],
+    [403, "read_only", "READ_ONLY", /read only/],
+    [502, "service_unavailable", "SERVICE_UNAVAILABLE", /Nothing was created/],
+    [503, "not_saved", "NOT_SAVED", /Nothing was created/],
+    [503, "not_configured", "NOT_CONFIGURED", /Nothing was created/],
+  ])("the dashboard's %s %s on create says nothing was made", async (status, error, code, words) => {
+    mockWorld({ dash: { "POST /api/agent/simulator/projects": () => dashError(status, { error }) } });
+    await withClient(async client => {
+      const answer = errorOf(await call(client, "simulator_start", { name: "Todo" }));
+      expect(answer.error).toBe(code);
+      expect(answer.message).toMatch(words);
+    });
+  });
+
+  it("goes by the dashboard's error word, not its status", async () => {
+    mockWorld({ dash: { "POST /api/agent/simulator/projects": () => dashError(400, { error: "project_limit" }) } });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_start", { name: "Todo" })).error).toBe("PROJECT_LIMIT");
+    });
+  });
+
+  it("a 500 internal_error from the list or the pass route is told in words", async () => {
+    mockWorld({
+      dash: {
+        "GET /api/agent/simulator/projects": () => dashError(500, { error: "internal_error" }),
+        [PASS_ROUTE]: () => dashError(503, { error: "not_configured" }),
+      },
+    });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_projects")).message).toMatch(/something went wrong.*try again/i);
+      expect(errorOf(await call(client, "simulator_list_files", { project_id: PID })).error).toBe("NOT_CONFIGURED");
+    });
+  });
+
+  it("404 on create with a workspace_id also names the workspace as a cause", async () => {
+    mockWorld({ dash: { "POST /api/agent/simulator/projects": () => dashError(404, { error: "not_found" }) } });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_start", { name: "Todo", workspace_id: "nope" })).message).toMatch(/workspace_id/);
+    });
+  });
+
+  it.each([
+    ["a 500", () => dashError(500, { error: "internal_error" })],
+    ["a dropped connection", () => Promise.reject(new TypeError("network lost"))],
+    ["a timeout", () => Promise.reject(new DOMException("aborted", "AbortError"))],
+    ["an answer it cannot read", () => Response.json({ project: {} }, { status: 201 })],
+  ])("create after %s: says it may exist and is not sent again", async (_what, handler) => {
+    const world = mockWorld({ dash: { "POST /api/agent/simulator/projects": handler } });
+    await withClient(async client => {
+      const error = errorOf(await call(client, "simulator_start", { name: "Todo" }));
+      expect(error.message).toMatch(/may or may not have been created.*simulator_projects/);
+      expect(error.retryable).toBe(false);
+    });
+    expect(world.dash).toHaveLength(1);
+  });
+
+  it.each([
+    [404, { error: "not_found" }, "NOT_FOUND"],
+    [403, { error: "read_only" }, "READ_ONLY"],
+    [429, { error: "slow_down" }, "RATE_LIMITED"],
+  ])("a %s from the pass route: nothing reaches the simulator", async (status, body, code) => {
+    const world = mockWorld({ dash: { [PASS_ROUTE]: () => dashError(status, body) } });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_write_file", { project_id: PID, path: "a", text: "b" })).error).toBe(code);
+      expect(errorOf(await call(client, "simulator_start", { project_id: PID })).error).toBe(code);
+    });
+    expect(world.sim).toHaveLength(0);
+  });
+
+  it("a project_id of the wrong shape never reaches a URL", async () => {
+    const world = mockWorld();
+    await withClient(async client => {
+      for (const project_id of ["..", "../../hub-ticket", "a/b", "ABC", ""]) {
+        expect(errorOf(await call(client, "simulator_list_files", { project_id })).error).toBe("NOT_FOUND");
+      }
+    });
+    expect(world.dash).toHaveLength(0);
+    expect(world.sim).toHaveLength(0);
+  });
+});
+
+describe("forwarding", () => {
+  it("sends tools/call with the pass to the configured host only, without project_id, refusing redirects", async () => {
+    const world = mockWorld({ sim: () => rpc("Wrote a.js.") });
+    await withClient(async client => {
+      expect(textOf(await call(client, "simulator_write_file", { project_id: PID, path: "a.js", text: "" }))).toBe("Wrote a.js.");
+    });
+    const [request] = world.sim;
+    expect(request.url).toBe(`${SIM}/mcp/${PID}`);
+    expect(request.method).toBe("POST");
+    expect(request.redirect).toBe("manual");
+    expect(request.headers.get("authorization")).toBe("Bearer v1.pass-1.mac");
+    expect(request.headers.get("X-Scry-Caller")).toBeNull();
+    expect(request.headers.get("x-vercel-protection-bypass")).toBeNull();
+    expect(request.headers.get("origin")).toBeNull();
+    expect(request.body).toEqual({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "write_file", arguments: { path: "a.js", text: "" } } });
+    expect(world.dash[0].body).toEqual({});
+  });
+
+  it("every forwarded tool uses the service's name", async () => {
+    const world = mockWorld();
+    await withClient(async client => {
+      for (const [name, args] of Object.entries(CHANGES)) await call(client, name, { project_id: PID, ...args });
+      await call(client, "simulator_status", { project_id: PID, wait_s: 30 });
+    });
+    expect(world.sim.map(s => s.body.params.name)).toEqual([...Object.keys(CHANGES).map(n => n.slice("simulator_".length)), "status"]);
+    expect(world.sim.at(-1)!.body.params.arguments).toEqual({ wait_s: 30 });
+  });
+
+  it("returns a screenshot as an MCP image", async () => {
+    mockWorld({ sim: () => Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] } }) });
+    await withClient(async client => {
+      const result = await call(client, "simulator_screenshot", { project_id: PID });
+      expect(result.content).toEqual([{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }]);
+    });
+  });
+
+  it("adds the link to no_tab, to a closed status and to a change nothing drew", async () => {
+    mockWorld({
+      sim: request => {
+        const { name } = request.body.params;
+        if (name === "status") return rpc("closed\nNo tab is open.");
+        if (name === "edit_file") return rpc("Edited a.js. The project is not open in a browser, so nothing was drawn.");
+        if (name === "read_file") return rpc("closed\nThe project is not open in a browser, so nothing was drawn.");
+        return rpc("Open the project in your browser first", true);
+      },
+    });
+    await withClient(async client => {
+      const tap = errorOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" }));
+      expect(tap.error).toBe("NO_TAB");
+      expect(tap.url).toBe(LINK);
+      expect(tap.message).toContain(LINK);
+      expect(textOf(await call(client, "simulator_status", { project_id: PID }))).toContain(LINK);
+      const edit = await call(client, "simulator_edit_file", { project_id: PID, path: "a.js", old_text: "a", new_text: "b" });
+      expect(edit.isError).toBeUndefined();
+      expect(textOf(edit)).toContain(LINK);
+      // File contents are only file contents.
+      expect(textOf(await call(client, "simulator_read_file", { project_id: PID, path: "a.js" }))).not.toContain(LINK);
+    });
+  });
+
+  it("a tool error from the app cannot pose as an error code", async () => {
+    mockWorld({ sim: () => rpc('{"error":"SENTINEL_CODE"}', true) });
+    const lines: string[] = [];
+    for (const level of ["log", "warn", "error", "info"] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(JSON.stringify(args)));
+    }
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_reload", { project_id: PID })).error).toBe("SIMULATOR_ERROR");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    });
+    expect(lines.join("\n")).not.toContain("SENTINEL_CODE");
+  });
+});
+
+describe("passes", () => {
+  it("is reused until 60 s before it expires, per project, and two calls at once mint one", async () => {
+    const world = mockWorld();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    await withClient(async client => {
+      await Promise.all([call(client, "simulator_list_files", { project_id: PID }), call(client, "simulator_list_files", { project_id: PID })]);
+      expect(world.dash).toHaveLength(1);
+      clock.mockReturnValue(start + 239_000);
+      await call(client, "simulator_list_files", { project_id: PID });
+      expect(world.dash).toHaveLength(1);
+      clock.mockReturnValue(start + 241_000);
+      await call(client, "simulator_list_files", { project_id: PID });
+      expect(world.dash).toHaveLength(2);
+      await call(client, "simulator_list_files", { project_id: PID2 });
+      expect(world.dash).toHaveLength(3);
+    });
+    expect(world.sim.map(s => s.headers.get("authorization"))).toEqual(["Bearer v1.pass-1.mac", "Bearer v1.pass-1.mac", "Bearer v1.pass-1.mac", "Bearer v1.pass-2.mac", "Bearer v1.pass-3.mac"]);
+  });
+
+  it("is never handed to another user", async () => {
+    mockWorld();
+    let owner = "user-a";
+    const client = new SimulatorClient({
+      dashboard: () => new DashboardAgentClient({ baseUrl: DASH, assertion: async () => owner }),
+      owner: () => owner,
+      serviceUrl: () => SIM,
+    });
+    await client.open(PID);
+    owner = "user-b";
+    await client.open(PID);
+    expect(minted).toBe(2);
+  });
+
+  it("an expired pass (401) is dropped and the call sent once more with a fresh one, even for a change", async () => {
+    const world = mockWorld({ sim: request => (request.headers.get("authorization") === "Bearer v1.pass-1.mac" ? httpError(401, "unauthorized") : rpc("Tapped.")) });
+    await withClient(async client => {
+      expect(textOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" }))).toBe("Tapped.");
+    });
+    expect(world.sim.map(s => s.headers.get("authorization"))).toEqual(["Bearer v1.pass-1.mac", "Bearer v1.pass-2.mac"]);
+  });
+
+  it("a second 401 stops there", async () => {
+    const world = mockWorld({ sim: () => httpError(401, "unauthorized") });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_tap", { project_id: PID, label: "Go" })).error).toBe("PASS_REFUSED");
+    });
+    expect(world.sim).toHaveLength(2);
+  });
+
+  it("is refused when the dashboard names another host, or SIMULATOR_URL is not https", async () => {
+    let world = mockWorld({ dash: { [PASS_ROUTE]: () => goodPass(PID, { address: `https://evil.example.test/mcp/${PID}` }) } });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_list_files", { project_id: PID })).error).toBe("SERVER_MISCONFIGURED");
+    });
+    expect(world.sim).toHaveLength(0);
+    expect(world.strays).toEqual([]);
+    for (const SIMULATOR_URL of ["http://simulator.example.test", "", undefined]) {
+      vi.restoreAllMocks();
+      world = mockWorld();
+      await withClient(async client => {
+        expect(errorOf(await call(client, "simulator_list_files", { project_id: PID })).error).toBe("SERVER_MISCONFIGURED");
+      }, { SIMULATOR_URL });
+      expect(world.sim).toHaveLength(0);
+    }
+  });
+
+  it("is not given to the agent even if the service echoes it", async () => {
+    mockWorld({ sim: request => rpc(`you sent ${request.headers.get("authorization")}`) });
+    await withClient(async client => {
+      expect(textOf(await call(client, "simulator_app_errors", { project_id: PID }))).toBe("you sent Bearer [pass]");
+    });
+  });
+});
+
+describe("refusals and unclear outcomes from the service", () => {
+  it.each([
+    [403, "read_only", "READ_ONLY"],
+    [403, "no_access", "ACCESS_DENIED"],
+    [403, "unchecked", "UNCHECKED"],
+    [404, "not_found", "NOT_FOUND"],
+    [413, "too_big", "TOO_BIG"],
+    [429, "slow_down", "RATE_LIMITED"],
+  ])("HTTP %s %s is told as not done, and sent once", async (status, code, expected) => {
+    const world = mockWorld({ sim: () => httpError(status, code) });
+    await withClient(async client => {
+      const error = errorOf(await call(client, "simulator_delete_file", { project_id: PID, path: "a" }));
+      expect(error.error).toBe(expected);
+      expect(error.message).toMatch(/Nothing was done/);
+    });
+    expect(world.sim).toHaveLength(1);
+  });
+
+  const unclear: Array<[string, Handler]> = [
+    ["a 500", () => httpError(500, "x")],
+    ["a timeout", () => Promise.reject(new DOMException("aborted", "AbortError"))],
+    ["a dropped connection", () => Promise.reject(new TypeError("network lost"))],
+    ["a body that breaks off", () => new Response(new ReadableStream({ pull: c => c.error(new TypeError("reset")) }))],
+    ["an answer it cannot read", () => new Response("<html>")],
+    ["a redirect", () => new Response(null, { status: 302, headers: { location: "https://evil.example.test/" } })],
+  ];
+  it.each(unclear)("%s: every changing tool is sent exactly once and says it may have run", async (_what, sim) => {
+    const world = mockWorld({ sim });
+    await withClient(async client => {
+      for (const [name, args] of Object.entries(CHANGES)) {
+        const error = errorOf(await call(client, name, { project_id: PID, ...args }));
+        expect(error.message, name).toMatch(/may or may not have happened/);
+        expect(error.retryable, name).toBe(false);
+      }
+    });
+    expect(world.sim).toHaveLength(Object.keys(CHANGES).length);
+    expect(world.strays).toEqual([]);
+  });
+
+  it("a JSON-RPC error (the simulator does not know the tool) is told as not done", async () => {
+    mockWorld({ sim: () => Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "unknown tool" } }) });
+    await withClient(async client => {
+      expect(errorOf(await call(client, "simulator_status", { project_id: PID })).error).toBe("SIMULATOR_UNSUPPORTED");
+    });
+  });
+
+  it("gives up on a simulator that never answers, without sending again", async () => {
+    let sent = 0;
+    const client = new SimulatorClient({
+      dashboard: () => new DashboardAgentClient({ baseUrl: DASH, assertion: async () => "a", fetchImpl: async () => goodPass() }),
+      owner: () => "u",
+      serviceUrl: () => SIM,
+      fetchImpl: (_input, init) => {
+        sent++;
+        return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+      },
+    });
+    await expect(client.call(PID, "tap", {}, { changes: true, timeoutMs: 20 })).rejects.toMatchObject({ code: "TIMEOUT", retryable: false });
+    expect(sent).toBe(1);
+  });
+});
+
+describe("privacy", () => {
+  it("no argument, path, screen text, app error or pass reaches the logs, analytics or usage counts", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "warn", "error", "info", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(JSON.stringify(args)));
+    }
+    const points: unknown[] = [];
+    mockWorld({
+      dash: { "POST /api/agent/simulator/projects": () => Response.json({ project: { id: PID, name: "SECRETNAME", url: LINK } }, { status: 201 }) },
+      sim: request => (request.body.params.name === "read_screen" ? rpc("SECRETSCREEN") : rpc("SECRETERROR", true)),
+    });
+    await withClient(async client => {
+      await call(client, "simulator_start", { name: "SECRETNAME" });
+      await call(client, "simulator_read_screen", { project_id: PID });
+      await call(client, "simulator_write_file", { project_id: PID, path: "SECRETPATH.js", text: "SECRETCODE" });
+      await call(client, "simulator_type_text", { project_id: PID, text: "SECRETTYPED" });
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }, { MCP_USAGE: { writeDataPoint: (p: unknown) => void points.push(p) } as unknown as AnalyticsEngineDataset, ANALYTICS_SINKS: "log" });
+    const all = `${lines.join("\n")}\n${JSON.stringify(points)}`;
+    expect(all).toContain("simulator_write_file");
+    for (const secret of ["SECRET", "v1.pass", PID]) expect(all).not.toContain(secret);
+    expect(points).toContainEqual({ blobs: ["simulator_read_screen", "staging", "sim-user-1"], doubles: [1], indexes: ["sim-user-1"] });
+  });
+});

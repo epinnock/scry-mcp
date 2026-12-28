@@ -54,7 +54,7 @@ export class DashboardAgentClient {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
   }
 
-  private async request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<ApiResult> {
+  private async request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, redirect?: RequestInit["redirect"]): Promise<ApiResult> {
     const headers: Record<string, string> = {
       "X-Scry-Caller": await this.opts.assertion(),
       Accept: "application/json",
@@ -74,6 +74,7 @@ export class DashboardAgentClient {
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
+        ...(redirect && { redirect }),
       });
     } finally {
       clearTimeout(timer);
@@ -167,6 +168,22 @@ export class DashboardAgentClient {
 
   hubTicket(): Promise<ApiResult> {
     return this.request("POST", "/api/agent/hub-ticket", {});
+  }
+
+  // --- Browser simulator (feature simulator-mcp): /api/agent/simulator/* ---
+  // The dashboard checks the `browser-simulator` switch and membership. The pass answer is a short-lived bearer
+  // credential for the simulator service: it is never logged, and these calls never follow a redirect.
+
+  simulatorProjects(): Promise<ApiResult> {
+    return this.request("GET", "/api/agent/simulator/projects", undefined, "manual");
+  }
+
+  simulatorCreateProject(body: { name: string; from: "starter" | "empty"; workspaceId?: string }): Promise<ApiResult> {
+    return this.request("POST", "/api/agent/simulator/projects", body, "manual");
+  }
+
+  simulatorPass(projectId: string): Promise<ApiResult> {
+    return this.request("POST", `/api/agent/simulator/projects/${encodeURIComponent(projectId)}/pass`, {}, "manual");
   }
 }
 
