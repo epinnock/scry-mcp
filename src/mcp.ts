@@ -1099,6 +1099,12 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     };
   }
 
+  /** Whether this session was opened by `uid` (src/lib/session-owner.ts). False for a session never opened. */
+  async isSessionOwner(uid: string): Promise<boolean> {
+    const props = await this.ctx.storage.get<AuthProps>("props");
+    return props?.firebaseUid === uid;
+  }
+
   async init() {
     // Every tool registered below gets a request id, error-body request_id and
     // an end-of-call request line (src/lib/tool-request.ts).

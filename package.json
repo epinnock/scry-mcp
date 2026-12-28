@@ -8,12 +8,13 @@
     "deploy:production": "npm run deploy",
     "deploy:staging": "npm run deploy -- --env staging",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:session",
+    "test:session": "vitest run -c vitest.session.config.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "lint": "eslint src/ test/ --max-warnings 87",
-    "verify": "npm run typecheck && npm run lint && npm run test:coverage",
+    "verify": "npm run typecheck && npm run lint && npm run test:coverage && npm run test:session",
     "verify:e2e": "npm run verify && npm run test:e2e"
   },
   "dependencies": {
