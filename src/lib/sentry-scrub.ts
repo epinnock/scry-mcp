@@ -27,6 +27,8 @@ const SAFE_HEADERS = new Set([
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   // Presigned URLs: keep the object path, drop the query string (a signature).
   [/(https?:\/\/[^\s?]+)\?[^\s]*/g, "$1?<redacted>"],
+  // Simulator project ids in the service's and the dashboard's URLs.
+  [/(\/mcp\/|\/simulator\/projects\/)[a-z0-9]{20}(?![a-z0-9])/g, "$1<project>"],
   [/scry_proj_[A-Za-z0-9_-]+/g, "scry_proj_<redacted>"],
   [/(X-Amz-Signature=)[^&\s]+/gi, "$1<redacted>"],
   [/(Bearer\s+)[A-Za-z0-9._-]+/gi, "$1<redacted>"],

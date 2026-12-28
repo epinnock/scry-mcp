@@ -30,6 +30,7 @@ import { CAPTURE_WRITE_RATE_LIMIT_RPM } from "./captures/constants";
 import { registerCaptureTools } from "./captures/tools";
 import { registerAgentMessagingTools } from "./agents/tools";
 import { registerStockTools } from "./stock/tools";
+import { registerSimulatorTools } from "./simulator/tools";
 import { StockBodyDeadlineError, StockBodyTooLargeError, readBodyCapped } from "./stock/body";
 import {
   STOCK_BAD_RESPONSE_FAILURE,
@@ -237,7 +238,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     }
   }
 
-  private dashboardAgentClient(): DashboardAgentClient | null {
+  private dashboardAgentClient(timeoutMs = REQUEST_TIMEOUT_MS): DashboardAgentClient | null {
     const baseUrl = this.env.SCRY_DASHBOARD_API_URL?.trim();
     // D-SEC-1: the dashboard-agent hop has its own secret, shared only with the
     // dashboard. Never fall back to the search secret (SCRY_CALLER_ASSERTION_SECRET).
@@ -253,7 +254,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         new Date(),
         { agent_client: await this.agentClient() },
       ),
-      timeoutMs: REQUEST_TIMEOUT_MS,
+      timeoutMs,
     });
   }
 
@@ -1795,6 +1796,20 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         call: body => this.callStockAPI(body),
         checkRateLimit: () => this.checkRateLimit(),
         log: (tool, data) => this.log(tool, data),
+      });
+    }
+
+    // --- Browser simulator (feature simulator-mcp): simulator_* over the dashboard (projects, passes) and the
+    // simulator service itself (tool calls). Off unless SIMULATOR_TOOLS_ENABLED="1" (stage only; production "0" until
+    // the founder's yes). Kill switch: any other value. Per account the dashboard's `browser-simulator` switch decides.
+    if (this.env.SIMULATOR_TOOLS_ENABLED === "1") {
+      registerSimulatorTools(this.server, {
+        dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
+        owner: () => this.props?.firebaseUid,
+        serviceUrl: () => this.env.SIMULATOR_URL,
+        requestId: currentRequestId,
+        checkRateLimit: () => this.checkRateLimit(),
+        log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),
       });
     }
 

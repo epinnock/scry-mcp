@@ -359,6 +359,25 @@ export const NO_AGENT_ARGS_TOOLS: ReadonlySet<string> = new Set([
   "agents_list",
   "agents_send",
   "agents_inbox",
+  // simulator-mcp: an intent sentence would restate project names, file paths, code or screen text.
+  "simulator_projects",
+  "simulator_start",
+  "simulator_status",
+  "simulator_list_files",
+  "simulator_read_file",
+  "simulator_write_file",
+  "simulator_edit_file",
+  "simulator_delete_file",
+  "simulator_read_screen",
+  "simulator_tap",
+  "simulator_type_text",
+  "simulator_press_key",
+  "simulator_scroll",
+  "simulator_swipe",
+  "simulator_wait_for",
+  "simulator_screenshot",
+  "simulator_app_errors",
+  "simulator_reload",
 ]);
 
 /** Wrap `handler` (and inject the analytics arguments into `schema`) when analytics is on. */

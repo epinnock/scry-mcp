@@ -43,6 +43,10 @@ declare namespace Cloudflare {
     SYNC_CLIPBOARD?: string;
     /** web-agent-messaging: "on" registers agents_list / agents_send / agents_inbox; anything else leaves them unlisted. */
     WEB_AGENT_MESSAGING?: string;
+    /** simulator-mcp: "1" registers the simulator_* tools. Stage "1", production "0". */
+    SIMULATOR_TOOLS_ENABLED?: string;
+    /** simulator-mcp: the simulator service; a project pass is sent to this host only. */
+    SIMULATOR_URL?: string;
     /** "1" registers the search_stock tool (feature stock-metasearch). Off by default; production unset until Gate B. */
     STOCK_TOOLS_ENABLED?: string;
     /** scry-stock Worker base URL (callers use the workers.dev host). */
