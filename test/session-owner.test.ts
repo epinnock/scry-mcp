@@ -126,6 +126,22 @@ describe("simulator tools are in the first tools/list only for allowed accounts"
     expect(text).toContain('"whoami"');
     expect(text.match(/"name":"simulator_[a-z_]+"/g)?.length ?? 0).toBe(expected);
   });
+
+  it.each([["allowed-2", 18], ["other-2", 0]])("%s sees %i over /sse", async (uid, expected) => {
+    const { access } = await signIn(uid);
+    const stream = await sseOpen(access);
+    await (await post(stream.path, access, { jsonrpc: "2.0", id: 2, method: "tools/list" })).text();
+    // A long answer arrives in several chunks.
+    let text = "";
+    while (!text.includes("\n\n")) {
+      const chunk = await stream.next(5000);
+      if (chunk === null) break;
+      text += chunk;
+    }
+    await stream.close();
+    expect(text).toContain('"whoami"');
+    expect(text.match(/"name":"simulator_[a-z_]+"/g)?.length ?? 0).toBe(expected);
+  });
 });
 
 describe("MCP session ownership", { timeout: 30_000 }, () => {

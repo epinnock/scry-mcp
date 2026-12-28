@@ -162,7 +162,8 @@ dashboard's `browser-simulator` switch and workspace roles decide who may. The o
   limit) when a session starts, and again when the session's server instance restarts after the stored answer has
   expired (10 minutes; 1 minute after a failed check). Only a list of workspaces is a yes and only 404 `not_found`
   is a no; anything else is a failed check, during which a yes stays for up to 1 hour after the last one. Without one,
-  the tools are not listed. This decides only what is listed; the dashboard still decides every call.
+  the tools are not listed. This decides only what is listed. The dashboard checks projects and start
+  on each call; the other tools use a pass it issued, reused for up to 240 s.
 - The pass is kept only in memory, per user and project, until 60 s before it expires, sent only to `SIMULATOR_URL`,
   and redirects are not followed. `SIMULATOR_URL` is the service's server-to-server host; the links people open
   come from the dashboard, and an `address` in its answer is not used. Only the origin of `SIMULATOR_URL` is used.

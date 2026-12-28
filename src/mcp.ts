@@ -1817,21 +1817,6 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
       });
     }
 
-    // --- Browser simulator (feature simulator-mcp): simulator_* over the dashboard (projects, passes) and the
-    // simulator service itself (tool calls). Registered when SIMULATOR_TOOLS_ENABLED="1" (kill switch: any other
-    // value) and only for accounts the dashboard allows; init() is awaited before the first tools/list.
-    // The dashboard still decides every call.
-    if (this.env.SIMULATOR_TOOLS_ENABLED === "1" && (await this.simulatorListed())) {
-      registerSimulatorTools(this.server, {
-        dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
-        owner: () => this.props?.firebaseUid,
-        serviceUrl: () => this.env.SIMULATOR_URL,
-        requestId: currentRequestId,
-        checkRateLimit: () => this.checkRateLimit(),
-        log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),
-      });
-    }
-
     // --- get_more_tools: lets an agent say what it needed that Scry's tools do not offer (feature mcp-analytics) ---
     // Registered only with ANALYTICS_AGENT_ARGS="on": it is agent-visible. The event it produces
     // (missing_capability) reaches whichever sinks are configured.
@@ -1891,5 +1876,22 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         buildToolsListEvent({ ...session, toolNames, uidHash: uid_hash, serverBuild: this.env.SCRY_COMMIT, env: this.env.SCRY_ENV }),
       );
     });
+
+    // --- Browser simulator (feature simulator-mcp): simulator_* over the dashboard (projects, passes) and the
+    // simulator service itself (tool calls). Registered when SIMULATOR_TOOLS_ENABLED="1" (kill switch: any other
+    // value) and only for accounts the dashboard allows; init() is awaited before the first tools/list.
+    // This decides only what is listed. The dashboard checks projects and start on each call; the other tools use a
+    // pass it issued, reused for up to 240 s.
+    // Keep this last: it waits on the dashboard, and whoever connects meanwhile must already find the other tools.
+    if (this.env.SIMULATOR_TOOLS_ENABLED === "1" && (await this.simulatorListed())) {
+      registerSimulatorTools(this.server, {
+        dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
+        owner: () => this.props?.firebaseUid,
+        serviceUrl: () => this.env.SIMULATOR_URL,
+        requestId: currentRequestId,
+        checkRateLimit: () => this.checkRateLimit(),
+        log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),
+      });
+    }
   }
 }

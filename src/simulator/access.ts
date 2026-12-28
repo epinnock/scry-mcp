@@ -1,7 +1,8 @@
 /**
  * Whether this session lists the `simulator_*` tools: only for an account the dashboard allows. It decides what is
- * listed, nothing else; every call is still checked by the dashboard. Anything but a clear yes is a no, except that a
- * recent yes is kept for a while when the question itself fails.
+ * listed, nothing else: access for a call is checked as before (on each call for projects and start; through a pass
+ * reused for up to 240 s for the other tools). Anything but a clear yes is a no, except that a recent yes is kept for
+ * a while when the question itself fails.
  */
 import type { ApiResult } from "../issues/client";
 

@@ -38,14 +38,14 @@ function at(minutes: number) {
   vi.spyOn(Date, "now").mockReturnValue(start + minutes * MIN);
 }
 
-type Session = () => Promise<string[]>;
+type Session = (uid?: string) => Promise<string[]>;
 
 /** One MCP session; every call is a new server instance on the same storage, as after hibernation. */
 async function session(test: (list: Session) => Promise<void>, overrides: Partial<Env> = {}) {
   start = realNow();
   const stub = env.MCP_OBJECT.get(env.MCP_OBJECT.newUniqueId());
   await runInDurableObject(stub, async (_instance, state) => {
-    await test(async () => {
+    await test(async (uid = "u1") => {
       const agent = new TestScryMCP(state, {
         ...env,
         SCRY_ENV: "staging",
@@ -57,7 +57,7 @@ async function session(test: (list: Session) => Promise<void>, overrides: Partia
         SIMULATOR_URL: "https://simulator.example.test",
         ...overrides,
       });
-      agent.props = { firebaseUid: "u1", email: "u1@example.test", displayName: "U", emailVerified: true };
+      agent.props = { firebaseUid: uid, email: "u1@example.test", displayName: "U", emailVerified: true };
       await agent.init();
       const client = new Client({ name: "t", version: "1" });
       const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -115,6 +115,39 @@ describe("who the simulator tools are listed for", () => {
   });
 });
 
+describe("connecting while the check is still waiting", () => {
+  it("never shows a list without the other tools", async () => {
+    let answer!: (r: Response) => void;
+    const world = dashboard(() => new Promise<Response>(resolve => { answer = resolve; }));
+    const stub = env.MCP_OBJECT.get(env.MCP_OBJECT.newUniqueId());
+    await runInDurableObject(stub, async (_instance, state) => {
+      const agent = new TestScryMCP(state, {
+        ...env,
+        SCRY_AGENT_ASSERTION_SECRET: "sim-agent-assertion-secret",
+        SCRY_DASHBOARD_API_URL: DASH,
+        MCP_USAGE: undefined,
+        SIMULATOR_TOOLS_ENABLED: "1",
+      });
+      agent.props = { firebaseUid: "u1", email: "u1@example.test", displayName: "U", emailVerified: true };
+      const started = agent.init();
+      await vi.waitFor(() => expect(world.asked).toHaveLength(1));
+      const client = new Client({ name: "t", version: "1" });
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+      await agent.server.connect(serverSide);
+      await client.connect(clientSide);
+      const names = async () => (await client.listTools()).tools.map(t => t.name);
+      const early = await names();
+      answer(yes());
+      await started;
+      const late = await names();
+      await client.close();
+      expect(early).toContain("whoami");
+      expect(late.filter(n => !n.startsWith("simulator_"))).toEqual(early);
+      expect(late.length - early.length).toBe(18);
+    });
+  });
+});
+
 describe("what is remembered between wake-ups", () => {
   it.each<[string, () => Response, number]>([["yes", yes, 18], ["no", no, 0]])(
     "a %s is not asked again for 10 minutes", async (_what, answer, tools) => {
@@ -126,6 +159,17 @@ describe("what is remembered between wake-ups", () => {
         expect(world.asked).toHaveLength(1);
         at(11);
         await list();
+        expect(world.asked).toHaveLength(2);
+      });
+    });
+
+  it.each<[string, () => Response]>([["a no", no], ["a failed check", () => new Response("down", { status: 503 })]])(
+    "one user's yes is not used for another, who gets %s", async (_what, answer) => {
+      const world = dashboard(yes);
+      await session(async list => {
+        await list();
+        world.state.answer = answer;
+        expect(await list("u2")).toEqual([]);
         expect(world.asked).toHaveLength(2);
       });
     });
