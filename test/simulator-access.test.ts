@@ -87,6 +87,8 @@ describe("who the simulator tools are listed for", () => {
   it.each<[string, () => Response | Promise<Response>]>([
     ["404", no],
     ["401", () => Response.json({ error: "invalid_caller_assertion" }, { status: 401 })],
+    ["a web page 404", () => new Response("<html>not here</html>", { status: 404 })],
+    ["403", () => new Response("blocked", { status: 403 })],
     ["429", () => Response.json({ error: "rate_limited" }, { status: 429 })],
     ["500", () => Response.json({ error: "internal_error" }, { status: 500 })],
     ["a 200 web page", () => new Response("<html>sign in</html>")],
@@ -139,6 +141,20 @@ describe("what is remembered between wake-ups", () => {
       expect(await count(list)).toBe(18);
       at(61);
       expect(await count(list)).toBe(0);
+    });
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 401", () => Response.json({ error: "invalid_caller_assertion" }, { status: 401 })],
+    ["a 403", () => new Response("blocked", { status: 403 })],
+    ["a web page 404", () => new Response("<html>not here</html>", { status: 404 })],
+  ])("%s is a failed check, not a no: the yes is kept", async (_what, answer) => {
+    const world = dashboard(yes);
+    await session(async list => {
+      await list();
+      world.state.answer = answer;
+      at(11);
+      expect(await count(list)).toBe(18);
     });
   });
 

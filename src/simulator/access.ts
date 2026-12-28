@@ -26,7 +26,7 @@ interface Remembered {
 export interface AccessOptions {
   storage: Pick<DurableObjectStorage, "get" | "put">;
   uid: string;
-  /** The dashboard's project list, which answers 404 to an account that is not allowed. */
+  /** The dashboard's project list, which answers 404 `not_found` to an account that is not allowed. */
   ask: () => Promise<ApiResult>;
   /** Told the status when the answer is neither yes nor no; 0 when there was none. */
   onFailure: (status: number) => void;
@@ -44,7 +44,8 @@ async function askWithin(ask: AccessOptions["ask"]): Promise<Answer> {
     const answer = await Promise.race([ask(), deadline]);
     if (!answer) return { failedStatus: 0 };
     if (answer.ok && answer.status === 200 && Array.isArray(answer.data.workspaces)) return { letIn: true };
-    if ([401, 403, 404].includes(answer.status)) return { letIn: false };
+    // Only the dashboard's own word is a no. Another 401, 403 or 404 is a failed check.
+    if (!answer.ok && answer.status === 404 && answer.body.error === "not_found") return { letIn: false };
     return { failedStatus: answer.status };
   } catch {
     return { failedStatus: 0 };
