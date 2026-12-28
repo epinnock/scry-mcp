@@ -117,6 +117,33 @@ async function sseOpen(token: string) {
   return stream;
 }
 
+describe("simulator tools are in the first tools/list only for allowed accounts", () => {
+  it.each([["allowed-1", 18], ["other-1", 0]])("%s sees %i over /mcp", async (uid, expected) => {
+    const { access } = await signIn(uid);
+    const sid = await mcpOpen(access);
+    const res = await post("/mcp", access, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": sid });
+    const text = await firstEvent(res);
+    expect(text).toContain('"whoami"');
+    expect(text.match(/"name":"simulator_[a-z_]+"/g)?.length ?? 0).toBe(expected);
+  });
+
+  it.each([["allowed-2", 18], ["other-2", 0]])("%s sees %i over /sse", async (uid, expected) => {
+    const { access } = await signIn(uid);
+    const stream = await sseOpen(access);
+    await (await post(stream.path, access, { jsonrpc: "2.0", id: 2, method: "tools/list" })).text();
+    // A long answer arrives in several chunks.
+    let text = "";
+    while (!text.includes("\n\n")) {
+      const chunk = await stream.next(5000);
+      if (chunk === null) break;
+      text += chunk;
+    }
+    await stream.close();
+    expect(text).toContain('"whoami"');
+    expect(text.match(/"name":"simulator_[a-z_]+"/g)?.length ?? 0).toBe(expected);
+  });
+});
+
 describe("MCP session ownership", { timeout: 30_000 }, () => {
   let owner: Grant;
   let other: Grant;

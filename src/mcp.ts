@@ -31,6 +31,7 @@ import { registerCaptureTools } from "./captures/tools";
 import { registerAgentMessagingTools } from "./agents/tools";
 import { registerStockTools } from "./stock/tools";
 import { registerSimulatorTools } from "./simulator/tools";
+import { ACCESS_TIMEOUT_MS, simulatorAccess } from "./simulator/access";
 import { StockBodyDeadlineError, StockBodyTooLargeError, readBodyCapped } from "./stock/body";
 import {
   STOCK_BAD_RESPONSE_FAILURE,
@@ -1106,6 +1107,23 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     return props?.firebaseUid === uid;
   }
 
+  private async simulatorListed(): Promise<boolean> {
+    try {
+      const uid = this.props?.firebaseUid;
+      const client = this.dashboardAgentClient(ACCESS_TIMEOUT_MS);
+      if (!uid || !client) return false;
+      return await simulatorAccess({
+        storage: this.ctx.storage,
+        uid,
+        ask: () => client.simulatorProjects(),
+        onFailure: status => getLogger(this.env).warn("simulator access check failed", { err_code: errCodeOf(`dashboard_${status}`, "dashboard") }),
+      });
+    } catch {
+      // Never stops the rest of the server from starting.
+      return false;
+    }
+  }
+
   async init() {
     // Every tool registered below gets a request id, error-body request_id and
     // an end-of-call request line (src/lib/tool-request.ts).
@@ -1799,20 +1817,6 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
       });
     }
 
-    // --- Browser simulator (feature simulator-mcp): simulator_* over the dashboard (projects, passes) and the
-    // simulator service itself (tool calls). Off unless SIMULATOR_TOOLS_ENABLED="1" (stage only; production "0" until
-    // the founder's yes). Kill switch: any other value. Per account the dashboard's `browser-simulator` switch decides.
-    if (this.env.SIMULATOR_TOOLS_ENABLED === "1") {
-      registerSimulatorTools(this.server, {
-        dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
-        owner: () => this.props?.firebaseUid,
-        serviceUrl: () => this.env.SIMULATOR_URL,
-        requestId: currentRequestId,
-        checkRateLimit: () => this.checkRateLimit(),
-        log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),
-      });
-    }
-
     // --- get_more_tools: lets an agent say what it needed that Scry's tools do not offer (feature mcp-analytics) ---
     // Registered only with ANALYTICS_AGENT_ARGS="on": it is agent-visible. The event it produces
     // (missing_capability) reaches whichever sinks are configured.
@@ -1872,5 +1876,22 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         buildToolsListEvent({ ...session, toolNames, uidHash: uid_hash, serverBuild: this.env.SCRY_COMMIT, env: this.env.SCRY_ENV }),
       );
     });
+
+    // --- Browser simulator (feature simulator-mcp): simulator_* over the dashboard (projects, passes) and the
+    // simulator service itself (tool calls). Registered when SIMULATOR_TOOLS_ENABLED="1" (kill switch: any other
+    // value) and only for accounts the dashboard allows; init() is awaited before the first tools/list.
+    // This decides only what is listed. The dashboard checks projects and start on each call; the other tools use a
+    // pass it issued, reused for up to 240 s.
+    // Keep this last: it waits on the dashboard, and whoever connects meanwhile must already find the other tools.
+    if (this.env.SIMULATOR_TOOLS_ENABLED === "1" && (await this.simulatorListed())) {
+      registerSimulatorTools(this.server, {
+        dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
+        owner: () => this.props?.firebaseUid,
+        serviceUrl: () => this.env.SIMULATOR_URL,
+        requestId: currentRequestId,
+        checkRateLimit: () => this.checkRateLimit(),
+        log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),
+      });
+    }
   }
 }

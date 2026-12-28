@@ -140,7 +140,7 @@ your Scry account yet." (the dashboard's `agent-web` switch decides per account)
 carries a message body, an agent id or the ticket. Staging only; production has no `WEB_AGENT_MESSAGING` until the
 feature's Gate B. Source: `src/agents/`.
 
-### Browser simulator (stage; `SIMULATOR_TOOLS_ENABLED="1"`)
+### Browser simulator (`SIMULATOR_TOOLS_ENABLED="1"`)
 
 An agent can start a browser simulator project (an Expo / React Native app in an iOS-style simulator) and build in
 it (feature simulator-mcp). The app builds and runs in the person's open tab, so the order is: start, give the person
@@ -158,6 +158,12 @@ Projects and passes come from the dashboard (`/api/agent/simulator/*`, the signe
 dashboard's `browser-simulator` switch and workspace roles decide who may. The other tools go to
 `POST <SIMULATOR_URL>/mcp/<project_id>` with a 300 s pass for that project.
 
+- The tools are listed only for accounts the dashboard allows. It asks `GET /api/agent/simulator/projects` (2.5 s
+  limit) when a session starts, and again when the session's server instance restarts after the stored answer has
+  expired (10 minutes; 1 minute after a failed check). Only a list of workspaces is a yes and only 404 `not_found`
+  is a no; anything else is a failed check, during which a yes stays for up to 1 hour after the last one. Without one,
+  the tools are not listed. This decides only what is listed. The dashboard checks projects and start
+  on each call; the other tools use a pass it issued, reused for up to 240 s.
 - The pass is kept only in memory, per user and project, until 60 s before it expires, sent only to `SIMULATOR_URL`,
   and redirects are not followed. `SIMULATOR_URL` is the service's server-to-server host; the links people open
   come from the dashboard, and an `address` in its answer is not used. Only the origin of `SIMULATOR_URL` is used.
@@ -171,7 +177,7 @@ dashboard's `browser-simulator` switch and workspace roles decide who may. The o
 - The tools are in `NO_AGENT_ARGS_TOOLS`; no log line or analytics event carries an argument, a file path, screen
   text or a pass.
 
-Production has `SIMULATOR_TOOLS_ENABLED="0"`; any value but `"1"` leaves the tools unlisted. Source: `src/simulator/`.
+Production and stage have `SIMULATOR_TOOLS_ENABLED="1"`; any value but `"1"` leaves the tools unlisted for everyone. Source: `src/simulator/`.
 
 ## Usage analytics
 

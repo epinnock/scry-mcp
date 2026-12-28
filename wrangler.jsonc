@@ -9,10 +9,10 @@
     // browser can message the person's own agents. Who may use them is the dashboard switch agent-web (staff first);
     // everyone else gets "isn't turned on". Kill switch: remove this line (or any value but "on").
     "WEB_AGENT_MESSAGING": "on",
-    // simulator-mcp: simulator_* tools (drive the browser simulator). "1" registers them. OFF in production until the
-    // founder's yes to browser-simulator and to this way in. SIMULATOR_URL is the server-to-server host of the simulator
-    // service and the only host a pass is ever sent to; the links people open come from the dashboard.
-    "SIMULATOR_TOOLS_ENABLED": "0",
+    // simulator-mcp: simulator_* tools (drive the browser simulator). "1" lists them for accounts the dashboard allows;
+    // any other value lists them for nobody. SIMULATOR_URL is the server-to-server host of the simulator service and
+    // the only host a pass is ever sent to; the links people open come from the dashboard.
+    "SIMULATOR_TOOLS_ENABLED": "1",
     "SIMULATOR_URL": "https://scry-simulator.epinnock.workers.dev",
     // mcp-analytics (Gate B 2026-10-08): tool-call events go to the standard logs and to PostHog prod project 625582
     // (secret POSTHOG_PROJECT_TOKEN; sends nothing without it). Kill switch: set this to "log".
@@ -146,7 +146,7 @@
         // Stock picture search (feature stock-metasearch): search_stock calls the stage scry-stock Worker over
         // workers.dev with a signed scry-stock assertion. ON in stage only; production has NO STOCK_TOOLS_ENABLED
         // until the feature's Gate B (unset = tool absent). Secret: STOCK_SERVICE_TOKEN (wrangler secret put).
-        // simulator-mcp: ON in stage (production "0"); see the top-level comment.
+        // simulator-mcp: ON in stage too; see the top-level comment.
         "SIMULATOR_TOOLS_ENABLED": "1",
         "SIMULATOR_URL": "https://scry-simulator-stage.epinnock.workers.dev",
         "STOCK_TOOLS_ENABLED": "1",

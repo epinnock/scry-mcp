@@ -77,6 +77,8 @@ async function withClient(test: (client: Client) => Promise<void>, overrides: Pa
       ...overrides,
     });
     agent.props = props;
+    // Already allowed, so each test sees only its own requests; the check itself is in simulator-access.test.ts.
+    await state.storage.put("simulatorAccess", { uid: props.firebaseUid, letIn: true, checkedAt: Date.now(), confirmedAt: Date.now() });
     await agent.init();
     const client = new Client({ name: "claude-code", version: "1.0.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -153,9 +155,9 @@ vi.setConfig({ testTimeout: 20_000 });
 afterEach(() => vi.restoreAllMocks());
 
 describe("registration behind SIMULATOR_TOOLS_ENABLED", () => {
-  it("is \"0\" in production and \"1\" on stage, with each tier's own simulator host", () => {
+  it("is \"1\" in production and on stage, with each tier's own simulator host", () => {
     const [prod, stage] = wranglerRaw.split('"staging": {');
-    expect(prod).toContain('"SIMULATOR_TOOLS_ENABLED": "0"');
+    expect(prod).toContain('"SIMULATOR_TOOLS_ENABLED": "1"');
     expect(prod).toContain('"SIMULATOR_URL": "https://scry-simulator.epinnock.workers.dev"');
     expect(stage).toContain('"SIMULATOR_TOOLS_ENABLED": "1"');
     expect(stage).toContain('"SIMULATOR_URL": "https://scry-simulator-stage.epinnock.workers.dev"');
