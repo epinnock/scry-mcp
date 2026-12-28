@@ -294,7 +294,7 @@ describe("projects and start", () => {
 
   it.each([
     [409, "project_limit", "PROJECT_LIMIT", /most simulator projects/],
-    [403, "no_writable_workspace", "NO_WRITABLE_WORKSPACE", /make or join a team workspace/],
+    [403, "no_writable_workspace", "NO_WRITABLE_WORKSPACE", /You have no workspace where you may create.*make or join a team workspace/],
     [400, "invalid_request", "INVALID_ARGUMENTS", /shorter, plain name/],
     [403, "read_only", "READ_ONLY", /read only/],
     [502, "service_unavailable", "SERVICE_UNAVAILABLE", /Nothing was created/],

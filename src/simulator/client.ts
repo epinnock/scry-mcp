@@ -102,7 +102,7 @@ function safeLink(value: unknown): string | undefined {
 /** The dashboard's own error words for a create that left nothing behind (it undoes a half-made project). */
 const NOT_CREATED: Record<string, [string, string, boolean]> = {
   project_limit: ["PROJECT_LIMIT", "That workspace already has the most simulator projects it can have. Delete one in the Scry dashboard, or use another workspace.", false],
-  no_writable_workspace: ["NO_WRITABLE_WORKSPACE", "You have no team workspace where you may create simulator projects (a personal workspace does not count). Ask the person to make or join a team workspace in the Scry dashboard, then try again.", false],
+  no_writable_workspace: ["NO_WRITABLE_WORKSPACE", "You have no workspace where you may create simulator projects. Ask the person to check their workspaces in the Scry dashboard, or to make or join a team workspace, then try again.", false],
   invalid_request: ["INVALID_ARGUMENTS", "Scry did not accept that project name or template. Nothing was created; try a shorter, plain name.", false],
   service_unavailable: ["SERVICE_UNAVAILABLE", "The simulator service could not make the project. Nothing was created; try again.", true],
   not_saved: ["NOT_SAVED", "Scry could not save the project. Nothing was created; try again.", true],
