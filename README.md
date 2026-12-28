@@ -177,7 +177,7 @@ dashboard's `browser-simulator` switch and workspace roles decide who may. The o
 - The tools are in `NO_AGENT_ARGS_TOOLS`; no log line or analytics event carries an argument, a file path, screen
   text or a pass.
 
-Production and stage have `SIMULATOR_TOOLS_ENABLED="1"`; any value but `"1"` leaves the tools unlisted for everyone. Source: `src/simulator/`.
+Stage has `SIMULATOR_TOOLS_ENABLED="1"`, production `"0"`; any value but `"1"` leaves the tools unlisted for everyone. Source: `src/simulator/`.
 
 ## Usage analytics
 
