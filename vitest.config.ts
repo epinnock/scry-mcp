@@ -6,7 +6,8 @@ export default defineWorkersConfig({
     // The MCP SDK loads AJV's JSON schemas through CommonJS require(). Bundle
     // them so the Workers pool does not try to execute JSON as JavaScript.
     deps: { optimizer: { ssr: { include: ["ajv", "ajv-formats"] } } },
-    exclude: ["test/e2e.test.ts", "node_modules/**"],
+    // session-owner runs under vitest.session.config.ts (`npm test` runs both).
+    exclude: ["test/e2e.test.ts", "test/session-owner.test.ts", "node_modules/**"],
     poolOptions: {
       workers: {
         wrangler: {
