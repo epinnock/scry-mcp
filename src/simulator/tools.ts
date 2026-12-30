@@ -4,7 +4,7 @@
  * `project_id` added and a `simulator_` prefix.
  *
  * Registered only when the wrangler var SIMULATOR_TOOLS_ENABLED is "1" (see src/mcp.ts). The dashboard still
- * decides per account (`browser-simulator` switch, 404 until the person is let in).
+ * decides per account (switches `browser-simulator` and `simulator-mcp`, 404 until the person is let in).
  *
  * Privacy: one MCP_USAGE point per call (tool name, env, uid); on failure a diagnostic line with a fixed code, the
  * status and the latency. Never an argument (project_id included), a file path, screen text or a pass. The tools are in

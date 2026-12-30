@@ -1,8 +1,8 @@
 /**
- * Whether this session lists the `simulator_*` tools: only for an account the dashboard allows. It decides what is
+ * Whether this session lists the `simulator_*` tools: not for an account the dashboard says no to. It decides what is
  * listed, nothing else: access for a call is checked as before (on each call for projects and start; through a pass
- * reused for up to 240 s for the other tools). Anything but a clear yes is a no, except that a recent yes is kept for
- * a while when the question itself fails.
+ * reused for up to 240 s for the other tools). When the question itself fails, the account's last clear answer stands,
+ * and without one the tools are listed: many clients list once, so a slow first answer would cost the whole session.
  */
 import type { ApiResult } from "../issues/client";
 
@@ -12,16 +12,14 @@ export const ACCESS_TIMEOUT_MS = 2_500;
 const ANSWER_MS = 10 * 60_000;
 /** The same after a failed check. */
 const FAILED_MS = 60_000;
-/** How long after the last yes a failing check still counts as yes. */
-const KEEP_YES_MS = 60 * 60_000;
 
 interface Remembered {
   uid: string;
   letIn: boolean;
   checkedAt: number;
-  /** The last clear yes; absent after a clear no. */
-  confirmedAt?: number;
   failed?: boolean;
+  /** After a failed check: the last clear answer was a no. */
+  saidNo?: boolean;
 }
 
 export interface AccessOptions {
@@ -64,12 +62,11 @@ export async function simulatorAccess({ storage, uid, ask, onFailure }: AccessOp
   const answer = await askWithin(ask);
   let next: Remembered;
   if ("letIn" in answer) {
-    next = { uid, letIn: answer.letIn, checkedAt: now, ...(answer.letIn && { confirmedAt: now }) };
+    next = { uid, letIn: answer.letIn, checkedAt: now };
   } else {
     onFailure(answer.failedStatus);
-    const confirmedAt = last?.confirmedAt;
-    const letIn = confirmedAt !== undefined && now - confirmedAt < KEEP_YES_MS;
-    next = { uid, letIn, checkedAt: now, confirmedAt, failed: true };
+    const saidNo = last?.failed ? last.saidNo === true : last?.letIn === false;
+    next = { uid, letIn: !saidNo, checkedAt: now, failed: true, saidNo };
   }
   await storage.put(ACCESS_KEY, next);
   return next.letIn;

@@ -158,11 +158,12 @@ Projects and passes come from the dashboard (`/api/agent/simulator/*`, the signe
 dashboard's `browser-simulator` switch and workspace roles decide who may. The other tools go to
 `POST <SIMULATOR_URL>/mcp/<project_id>` with a 300 s pass for that project.
 
-- The tools are listed only for accounts the dashboard allows. It asks `GET /api/agent/simulator/projects` (2.5 s
+- The tools are not listed for accounts the dashboard says no to. The server asks `GET /api/agent/simulator/projects` (2.5 s
   limit) when a session starts, and again when the session's server instance restarts after the stored answer has
   expired (10 minutes; 1 minute after a failed check). Only a list of workspaces is a yes and only 404 `not_found`
-  is a no; anything else is a failed check, during which a yes stays for up to 1 hour after the last one. Without one,
-  the tools are not listed. This decides only what is listed. The dashboard checks projects and start
+  is a no; anything else is a failed check. Then the last clear answer stands, and without one the tools are listed:
+  many clients list once, so a slow first answer would hide them for the whole session. This decides only what is
+  listed. The dashboard checks projects and start
   on each call; the other tools use a pass it issued, reused for up to 240 s.
 - The pass is kept only in memory, per user and project, until 60 s before it expires, sent only to `SIMULATOR_URL`,
   and redirects are not followed. `SIMULATOR_URL` is the service's server-to-server host; the links people open
