@@ -84,8 +84,13 @@ describe("who the simulator tools are listed for", () => {
     expect(world.asked).toEqual([ROUTE]);
   });
 
+  it("the dashboard's own 404: none listed, the other tools are", async () => {
+    dashboard(no);
+    await session(async list => expect(await count(list)).toBe(0));
+  });
+
+  // Listing grants nothing, and many clients list once: a slow first answer must not cost someone the tools.
   it.each<[string, () => Response | Promise<Response>]>([
-    ["404", no],
     ["401", () => Response.json({ error: "invalid_caller_assertion" }, { status: 401 })],
     ["a web page 404", () => new Response("<html>not here</html>", { status: 404 })],
     ["403", () => new Response("blocked", { status: 403 })],
@@ -95,10 +100,10 @@ describe("who the simulator tools are listed for", () => {
     ["a dropped connection", () => Promise.reject(new TypeError("network lost"))],
     ["no answer", () => new Promise<Response>(() => {})],
     ["a body that never ends", () => new Response(new ReadableStream({}))],
-  ])("%s: none listed, the other tools are, and it gives up in time", async (_what, answer) => {
+  ])("%s is no answer: all 18 listed, and it gives up in time", async (_what, answer) => {
     dashboard(answer);
     const started = performance.now();
-    await session(async list => expect(await count(list)).toBe(0));
+    await session(async list => expect(await count(list)).toBe(18));
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
@@ -163,28 +168,34 @@ describe("what is remembered between wake-ups", () => {
       });
     });
 
-  it.each<[string, () => Response]>([["a no", no], ["a failed check", () => new Response("down", { status: 503 })]])(
-    "one user's yes is not used for another, who gets %s", async (_what, answer) => {
-      const world = dashboard(yes);
-      await session(async list => {
-        await list();
-        world.state.answer = answer;
-        expect(await list("u2")).toEqual([]);
-        expect(world.asked).toHaveLength(2);
-      });
+  it("one user's yes is not used for another, who gets a no", async () => {
+    const world = dashboard(yes);
+    await session(async list => {
+      await list();
+      world.state.answer = no;
+      expect(await list("u2")).toEqual([]);
+      expect(world.asked).toHaveLength(2);
     });
+  });
 
-  it("a yes outlasts a failed check for up to an hour after the last yes", async () => {
+  it("one user's no is not used for another, whose check fails", async () => {
+    const world = dashboard(no);
+    await session(async list => {
+      await list();
+      world.state.answer = () => new Response("down", { status: 503 });
+      expect(await list("u2")).toHaveLength(18);
+    });
+  });
+
+  it("a yes outlasts failed checks", async () => {
     const world = dashboard(yes);
     await session(async list => {
       await list();
       world.state.answer = () => new Response("down", { status: 503 });
       at(11);
       expect(await count(list)).toBe(18);
-      at(59);
+      at(300);
       expect(await count(list)).toBe(18);
-      at(61);
-      expect(await count(list)).toBe(0);
     });
   });
 
@@ -202,7 +213,7 @@ describe("what is remembered between wake-ups", () => {
     });
   });
 
-  it("a later no drops the yes at once, and a failure after it does not bring it back", async () => {
+  it("a later no drops the yes at once, and failures after it do not bring it back", async () => {
     const world = dashboard(yes);
     await session(async list => {
       await list();
@@ -211,6 +222,8 @@ describe("what is remembered between wake-ups", () => {
       expect(await count(list)).toBe(0);
       world.state.answer = () => new Response("down", { status: 503 });
       at(22);
+      expect(await count(list)).toBe(0);
+      at(24);
       expect(await count(list)).toBe(0);
     });
   });
@@ -221,9 +234,9 @@ describe("what is remembered between wake-ups", () => {
       await list();
       await list();
       expect(world.asked).toHaveLength(1);
-      world.state.answer = yes;
+      world.state.answer = no;
       at(1.1);
-      expect(await count(list)).toBe(18);
+      expect(await count(list)).toBe(0);
     });
   });
 });

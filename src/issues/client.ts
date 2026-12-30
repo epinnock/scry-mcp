@@ -171,7 +171,7 @@ export class DashboardAgentClient {
   }
 
   // --- Browser simulator (feature simulator-mcp): /api/agent/simulator/* ---
-  // The dashboard checks the `browser-simulator` switch and membership. The pass answer is a short-lived bearer
+  // The dashboard checks the switches `browser-simulator` and `simulator-mcp`, and membership. The pass answer is a short-lived bearer
   // credential for the simulator service: it is never logged, and these calls never follow a redirect.
 
   simulatorProjects(): Promise<ApiResult> {
