@@ -57,6 +57,9 @@ const CHANGES: Record<string, Record<string, unknown>> = {
 };
 
 class TestScryMCP extends ScryMCP {
+  // The in-process client has no HTTP socket. Give chat the stable routing identity of this test connection.
+  private readonly testSocket = { readyState: WebSocket.OPEN } as WebSocket;
+  override getWebSocket() { return this.testSocket; }
   constructor(state: DurableObjectState, bindings: Env) {
     super(state, bindings);
   }
@@ -1133,6 +1136,105 @@ describe("GitHub tools: privacy", () => {
     const all = `${lines.join("\n")}\n${JSON.stringify(points)}`;
     expect(all).toContain(SEND);
     for (const secret of ["SECRET", "v1.pass", PID]) expect(all).not.toContain(secret);
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+});
+
+describe("hosted simulator chat discovery", () => {
+  const chat = ["simulator_chat_connect", "simulator_chat_listen", "simulator_chat_reply", "simulator_chat_disconnect"];
+  it("lists only the four opt-in chat tools alongside the usual tools, without analytics arguments", async () => {
+    const world = mockWorld();
+    await withClient(async client => {
+      const tools = (await client.listTools()).tools.filter(t => t.name.startsWith("simulator_"));
+      expect(tools.map(t => t.name).sort()).toEqual([...TOOLS, ...chat].sort());
+      for (const name of chat) {
+        const tool = tools.find(t => t.name === name)!;
+        expect(tool.annotations?.readOnlyHint).toBe(false);
+        expect(tool.annotations?.idempotentHint).toBe(false);
+        expect(tool.inputSchema.required).toContain("project_id");
+        expect(tool.inputSchema.required?.includes("listener")).toBe(name !== "simulator_chat_connect");
+        expect(tool.inputSchema.properties).not.toHaveProperty("context");
+        expect(tool.inputSchema.properties).not.toHaveProperty("conversation_id");
+        expect(NO_AGENT_ARGS_TOOLS.has(name)).toBe(true);
+      }
+    }, { SIMULATOR_CHAT_TOOLS_ENABLED: "1", ANALYTICS_AGENT_ARGS: "on" });
+    expect(world.dash).toHaveLength(0);
+    expect(world.sim).toHaveLength(0);
+  });
+  it("requires literal 1 and the parent switch, independently of GitHub", async () => {
+    for (const [flag, parent] of [[undefined, "1"], ["0", "1"], ["true", "1"], ["1", "0"]]) {
+      await withClient(async client => {
+        const names = (await client.listTools()).tools.map(t => t.name);
+        expect(names.filter(n => n.startsWith("simulator_chat_"))).toEqual([]);
+        expect(names.includes("simulator_status")).toBe(parent === "1");
+      }, { SIMULATOR_CHAT_TOOLS_ENABLED: flag, SIMULATOR_TOOLS_ENABLED: parent, SIMULATOR_GITHUB_TOOLS_ENABLED: "1" });
+    }
+  });
+  it("enables chat on staging and gives production a separate operational switch", () => {
+    const [prod, stage] = wranglerRaw.split('"staging": {');
+    expect(stage).toContain('"SIMULATOR_CHAT_TOOLS_ENABLED": "1"');
+    expect(prod.match(/"SIMULATOR_CHAT_TOOLS_ENABLED": "[01]"/g)).toHaveLength(1);
+  });
+});
+
+describe("hosted simulator chat privacy", () => {
+  it("guarantee-5 keeps messages and listener proofs out of logs, errors, request headers and non-chat calls", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "warn", "error", "info", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(JSON.stringify(args)));
+    }
+    const points: unknown[] = [];
+    vi.mocked(Sentry.captureException).mockClear();
+    const session = "a".repeat(32) + "." + "b".repeat(64);
+    const listener = "f".repeat(32);
+    const turn = "test_turn_0123456789";
+    const world = mockWorld({ sim: ({ body }) => {
+      const envelope = { jsonrpc: "2.0", id: body.id };
+      if (body.method === "initialize") {
+        return Response.json({ ...envelope, result: { protocolVersion: "2025-06-18" } }, { headers: { "mcp-session-id": session } });
+      }
+      if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+      const reply = (value: object) => Response.json({ ...envelope, result: { content: [{ type: "text", text: JSON.stringify(value) }] } });
+      switch (body.params.name) {
+        case "chat_connect": return reply({ name: "SECRET_AGENT", code: "FACEFADE", status: "pending", listener });
+        case "chat_listen": return reply({ turn, text: "SECRET_MESSAGE", attachments: [{ kind: "selection", label: "test", text: "SECRET_FILE" }] });
+        case "chat_reply": return Response.json({ ...envelope, result: { isError: true, _meta: { error: "stopped" }, content: [{ type: "text", text: "SECRET_DETAIL " + listener }] } });
+        case "chat_disconnect": return reply({ status: "disconnected" });
+        default: return rpc("ready");
+      }
+    } });
+    await withClient(async client => {
+      const args = { project_id: PID, context: "SECRET_CONTEXT", conversation_id: "SECRET_CHAT" };
+      const result = await call(client, "simulator_chat_connect", { ...args, name: "SECRET_AGENT" });
+      expect(JSON.parse(textOf(result)).listener).toBe(listener);
+      const active = { ...args, listener };
+      expect(JSON.parse(textOf(await call(client, "simulator_chat_listen", active))).text).toBe("SECRET_MESSAGE");
+      const reply = await call(client, "simulator_chat_reply", { ...active, turn, text: "SECRET_REPLY" });
+      expect(errorOf(reply).code).toBe("stopped");
+      expect(textOf(reply)).not.toMatch(/SECRET|fffffff/);
+      await call(client, "simulator_chat_disconnect", active);
+      expect(textOf(await call(client, "simulator_status", args))).toBe("ready");
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }, {
+      SIMULATOR_CHAT_TOOLS_ENABLED: "1", ANALYTICS_AGENT_ARGS: "on", ANALYTICS_SINKS: "log",
+      MCP_USAGE: { writeDataPoint: (p: unknown) => void points.push(p) } as unknown as AnalyticsEngineDataset,
+    });
+    expect(world.dash).toHaveLength(1);
+    expect(world.sim).toHaveLength(7);
+    const normal = world.sim.at(-1)!;
+    expect(normal.headers.has("mcp-session-id")).toBe(false);
+    expect(normal.headers.has("x-scry-simulator-chat")).toBe(false);
+    expect(normal.body.params).toEqual({ name: "status", arguments: {} });
+    const output = [lines.join("\n"), JSON.stringify(points)].join("\n");
+    expect(output).toContain("simulator_chat_listen");
+    for (const sensitive of [PID, listener, turn, session, "SECRET", "FACEFADE", "v1.pass"]) expect(output).not.toContain(sensitive);
+    for (const s of world.sim) {
+      const location = s.url + JSON.stringify(Object.fromEntries(s.headers));
+      expect(location).not.toContain(listener);
+      expect(location).not.toContain("SECRET");
+      expect(s.headers.get("x-scry-request-id")).toMatch(/^[A-Z0-9]{26}$/);
+      expect(JSON.stringify(s.body)).not.toContain("SECRET_CONTEXT");
+    }
     expect(Sentry.captureException).not.toHaveBeenCalled();
   });
 });

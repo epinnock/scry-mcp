@@ -31,6 +31,7 @@ import { registerCaptureTools } from "./captures/tools";
 import { registerAgentMessagingTools } from "./agents/tools";
 import { registerStockTools } from "./stock/tools";
 import { registerSimulatorTools } from "./simulator/tools";
+import { ChatRequests } from "./simulator/chat-requests";
 import { ACCESS_TIMEOUT_MS, simulatorAccess } from "./simulator/access";
 import { StockBodyDeadlineError, StockBodyTooLargeError, readBodyCapped } from "./stock/body";
 import {
@@ -1107,6 +1108,26 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     return props?.firebaseUid === uid;
   }
 
+  private readonly chatRequests = new ChatRequests(id => this.getWebSocketForResponseID(id) ?? this.getWebSocket());
+
+  /** Internal RPC from the authenticated edge on response cancellation. No message, listener or tool arguments. */
+  async closeChatStream(tag: string) {
+    for (const ws of this.ctx.getWebSockets(tag)) {
+      this.chatRequests.close(ws);
+      ws.close(1000, "Stream closed");
+    }
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number, reason: string, wasClean: boolean) {
+    this.chatRequests.close(ws);
+    return super.webSocketClose(ws, code, reason, wasClean);
+  }
+
+  override async webSocketError(ws: WebSocket, error: unknown) {
+    this.chatRequests.close(ws);
+    return super.webSocketError(ws, error);
+  }
+
   private async simulatorListed(): Promise<boolean> {
     try {
       const uid = this.props?.firebaseUid;
@@ -1879,7 +1900,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
 
     // --- Browser simulator (feature simulator-mcp): simulator_* over the dashboard (projects, passes) and the
     // simulator service itself (tool calls). Registered when SIMULATOR_TOOLS_ENABLED="1" (kill switch: any other
-    // value) and only for accounts the dashboard allows; init() is awaited before the first tools/list.
+    // value). A dashboard denial hides the tools. A slow first check leaves them listed while calls still require access.
     // This decides only what is listed. The dashboard checks projects and start on each call; the other tools use a
     // pass it issued, reused for up to 240 s.
     // Keep this last: it waits on the dashboard, and whoever connects meanwhile must already find the other tools.
@@ -1889,6 +1910,9 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         owner: () => this.props?.firebaseUid,
         serviceUrl: () => this.env.SIMULATOR_URL,
         github: this.env.SIMULATOR_GITHUB_TOOLS_ENABLED === "1",
+        chat: this.env.SIMULATOR_CHAT_TOOLS_ENABLED === "1"
+          ? { storage: this.ctx.storage, requests: this.chatRequests, waitUntil: done => this.ctx.waitUntil(done) }
+          : undefined,
         requestId: currentRequestId,
         checkRateLimit: () => this.checkRateLimit(),
         log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),

@@ -2,18 +2,20 @@
   "name": "scry-mcp",
   "main": "src/index.ts",
   "compatibility_date": "2025-03-10",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
   "vars": {
     "SCRY_ENV": "production",
     // web-agent-messaging (Gate B 2026-12-11): lists agents_list / agents_send / agents_inbox so Claude in the
     // browser can message the person's own agents. Who may use them is the dashboard switch agent-web (staff first);
     // everyone else gets "isn't turned on". Kill switch: remove this line (or any value but "on").
     "WEB_AGENT_MESSAGING": "on",
-    // simulator-mcp: simulator_* tools (drive the browser simulator). "1" lists them for accounts the dashboard allows;
+    // simulator-mcp: simulator_* tools (drive the browser simulator). "1" lists them unless the dashboard denied access,
     // any other value lists them for nobody. SIMULATOR_URL is the server-to-server host of the simulator service and
     // the only host a pass is ever sent to; the links people open come from the dashboard.
     "SIMULATOR_TOOLS_ENABLED": "1",
     "SIMULATOR_URL": "https://scry-simulator.epinnock.workers.dev",
+    // Only "1" lists the four opt-in chat tools. Project access and Studio approval are always checked.
+    "SIMULATOR_CHAT_TOOLS_ENABLED": "0",
     // mcp-analytics (Gate B 2026-10-08): tool-call events go to the standard logs and to PostHog prod project 625582
     // (secret POSTHOG_PROJECT_TOKEN; sends nothing without it). Kill switch: set this to "log".
     "ANALYTICS_SINKS": "log,posthog",
@@ -149,6 +151,7 @@
         // simulator-mcp: ON in stage too; see the top-level comment.
         "SIMULATOR_TOOLS_ENABLED": "1",
         "SIMULATOR_URL": "https://scry-simulator-stage.epinnock.workers.dev",
+        "SIMULATOR_CHAT_TOOLS_ENABLED": "1",
         // simulator-github: simulator_github_changes and simulator_send_to_github, on in stage only.
         "SIMULATOR_GITHUB_TOOLS_ENABLED": "1",
         "STOCK_TOOLS_ENABLED": "1",

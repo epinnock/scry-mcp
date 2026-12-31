@@ -15,6 +15,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CALL_DEADLINE_MS, SimulatorClient, SimulatorError, UNSURE, type SimulatorAnswer, type SimulatorClientOptions, type SimulatorContent } from "./client";
+import { registerChatTools, type HostedChat } from "./chat";
 import { DATA_NOTE, formatProjects, formatStarted, isClosedStatus, isNoTabError, isUnclearError, openLinkHint, wasNotDrawn } from "./format";
 
 export interface SimulatorToolContext extends SimulatorClientOptions {
@@ -24,9 +25,11 @@ export interface SimulatorToolContext extends SimulatorClientOptions {
   log: (tool: string, data: Record<string, unknown>) => void;
   /** Also register the GitHub tools (SIMULATOR_GITHUB_TOOLS_ENABLED). */
   github?: boolean;
+  /** Session-local storage, only when both simulator switches are enabled. */
+  chat?: HostedChat;
 }
 
-type ToolResult = { content: SimulatorContent[]; isError?: boolean; _meta?: { error: string } };
+export type ToolResult = { content: SimulatorContent[]; isError?: boolean; _meta?: { error: string } };
 
 const textResult = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
 const errorResult = (code: string, message: string, retryable: boolean, detail: Record<string, unknown> = {}): ToolResult => ({
@@ -282,4 +285,5 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
   }
 
   if (context.github) registerGithubTools(server, client, run);
+  if (context.chat) registerChatTools(server, client, context, context.chat, run);
 }
