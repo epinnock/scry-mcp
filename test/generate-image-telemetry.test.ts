@@ -232,6 +232,18 @@ describe("generate_image request body", () => {
     expect(body.generationConfig).not.toHaveProperty("aspect_ratio");
   });
 
+  it("skips draft images and text marked as thought", async () => {
+    mockUpstreams(() => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [
+      { text: "draft", thought: true },
+      { inlineData: { data: "ZHJhZnQ=", mimeType: "image/png" }, thought: true },
+      { inlineData: { data: "ZmluYWw=", mimeType: "image/jpeg" } },
+    ] } }] }));
+    await withClient({}, async (client) => {
+      const result = await client.callTool({ name: "generate_image", arguments: { prompt: "banner" } });
+      expect((result.content as { type: string; data?: string }[]).find((c) => c.type === "image")?.data).toBe("ZmluYWw=");
+    });
+  });
+
   it("quality uses Nano Banana Pro and sends no thinkingConfig", async () => {
     const calls = mockUpstreams();
     await withClient({}, async (client) => {
@@ -246,7 +258,9 @@ describe("generate_image request body", () => {
   it("omits imageConfig when no aspect_ratio is given (Gemini default)", async () => {
     const calls = mockUpstreams();
     await withClient({ LLM_GATEWAY_URL: undefined }, async (client) => {
-      expect((await client.callTool({ name: "generate_image", arguments: { prompt: "banner" } })).isError).not.toBe(true);
+      const result = await client.callTool({ name: "generate_image", arguments: { prompt: "banner" } });
+      expect(result.isError).not.toBe(true);
+      expect((result.structuredContent as { generatedImage: object }).generatedImage).not.toHaveProperty("aspectRatio");
     });
     expect(JSON.parse(calls[0].body).generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"], thinkingConfig: { thinkingLevel: "minimal" } });
   });

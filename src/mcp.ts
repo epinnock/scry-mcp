@@ -538,6 +538,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         content?: {
           parts?: Array<{
             text?: string;
+            thought?: boolean;
             inlineData?: { mimeType: string; data: string };
           }>;
         };
@@ -560,11 +561,13 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
       );
     }
 
-    const text = (candidate.content?.parts ?? []).map(p => p.text).filter(Boolean).join("\n");
+    // Thinking models can return drafts as "thought" parts: never show or keep those.
+    const answerParts = (candidate.content?.parts ?? []).filter(p => !p.thought);
+    const text = answerParts.map(p => p.text).filter(Boolean).join("\n");
     call.outputText = text || null;
 
     // Find the image part in the response
-    const imagePart = candidate.content?.parts?.find(p => p.inlineData);
+    const imagePart = answerParts.find(p => p.inlineData);
     if (!imagePart?.inlineData) {
       call.status = "no_image";
       call.error = "no image data in response";
@@ -1737,7 +1740,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         const generatedAt = new Date().toISOString();
         const structuredImage: Record<string, unknown> = {
           prompt,
-          aspectRatio: aspect_ratio || "1:1",
+          ...(aspect_ratio ? { aspectRatio: aspect_ratio } : {}),
           quality: quality || "fast",
           model: genResult.model,
           mimeType: genResult.mimeType,
