@@ -118,16 +118,26 @@ async function sseOpen(token: string) {
 }
 
 describe("simulator tools are in the first tools/list only for allowed accounts", () => {
-  it.each([["allowed-1", 20], ["other-1", 0]])("%s sees %i over /mcp", async (uid, expected) => {
+  function expectSimulatorTools(text: string, expectedOther: number) {
+    const names = Array.from(text.matchAll(/"name":"(simulator_[a-z_]+)"/g), match => match[1]);
+    const chat = names.filter(name => name.startsWith("simulator_chat_"));
+    expect(names.length - chat.length).toBe(expectedOther);
+    const enabled = expectedOther > 0 && env.SIMULATOR_CHAT_TOOLS_ENABLED === "1";
+    expect(chat.sort()).toEqual(enabled
+      ? ["simulator_chat_connect", "simulator_chat_disconnect", "simulator_chat_listen", "simulator_chat_reply"]
+      : []);
+  }
+
+  it.each([["allowed-1", 20], ["other-1", 0]])("%s sees %i non-chat simulator tools and the permitted chat tools over /mcp", async (uid, expected) => {
     const { access } = await signIn(uid);
     const sid = await mcpOpen(access);
     const res = await post("/mcp", access, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": sid });
     const text = await firstEvent(res);
     expect(text).toContain('"whoami"');
-    expect(text.match(/"name":"simulator_[a-z_]+"/g)?.length ?? 0).toBe(expected);
+    expectSimulatorTools(text, expected);
   });
 
-  it.each([["allowed-2", 20], ["other-2", 0]])("%s sees %i over /sse", async (uid, expected) => {
+  it.each([["allowed-2", 20], ["other-2", 0]])("%s sees %i non-chat simulator tools and the permitted chat tools over /sse", async (uid, expected) => {
     const { access } = await signIn(uid);
     const stream = await sseOpen(access);
     await (await post(stream.path, access, { jsonrpc: "2.0", id: 2, method: "tools/list" })).text();
@@ -140,7 +150,7 @@ describe("simulator tools are in the first tools/list only for allowed accounts"
     }
     await stream.close();
     expect(text).toContain('"whoami"');
-    expect(text.match(/"name":"simulator_[a-z_]+"/g)?.length ?? 0).toBe(expected);
+    expectSimulatorTools(text, expected);
   });
 });
 
