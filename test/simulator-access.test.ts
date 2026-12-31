@@ -84,6 +84,14 @@ describe("who the simulator tools are listed for", () => {
     expect(world.asked).toEqual([ROUTE]);
   });
 
+  it("with the picture and phone vars on: 20 for an allowed account, none for a refused one", async () => {
+    const on = { SIMULATOR_PICTURES_TOOL_ENABLED: "1", SIMULATOR_PHONE_TOOL_ENABLED: "1" } as Partial<Env>;
+    dashboard(yes);
+    await session(async list => expect(await count(list)).toBe(20), on);
+    dashboard(no);
+    await session(async list => expect(await count(list)).toBe(0), on);
+  });
+
   it("the dashboard's own 404: none listed, the other tools are", async () => {
     dashboard(no);
     await session(async list => expect(await count(list)).toBe(0));
