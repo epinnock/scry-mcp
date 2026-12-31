@@ -182,6 +182,14 @@ describe("registration behind SIMULATOR_TOOLS_ENABLED", () => {
     }
   });
 
+  it("lists the picture and phone tools on top of the 18 when their vars are on", async () => {
+    mockWorld();
+    await withClient(async client => {
+      const names = (await client.listTools()).tools.map(t => t.name).filter(n => n.startsWith("simulator_"));
+      expect(names.sort()).toEqual([...TOOLS, "simulator_add_picture", "simulator_set_device"].sort());
+    }, { SIMULATOR_PICTURES_TOOL_ENABLED: "1", SIMULATOR_PHONE_TOOL_ENABLED: "1" } as Partial<Env>);
+  });
+
   it("\"1\": lists all 18 with the right hints, a project_id on each project tool and the data warning", async () => {
     await withClient(async client => {
       const tools = new Map((await client.listTools()).tools.map(t => [t.name, t]));

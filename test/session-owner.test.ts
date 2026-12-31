@@ -128,7 +128,7 @@ describe("simulator tools are in the first tools/list only for allowed accounts"
       : []);
   }
 
-  it.each([["allowed-1", 20], ["other-1", 0]])("%s sees %i non-chat simulator tools and the permitted chat tools over /mcp", async (uid, expected) => {
+  it.each([["allowed-1", 22], ["other-1", 0]])("%s sees %i non-chat simulator tools and the permitted chat tools over /mcp", async (uid, expected) => {
     const { access } = await signIn(uid);
     const sid = await mcpOpen(access);
     const res = await post("/mcp", access, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": sid });
@@ -137,7 +137,7 @@ describe("simulator tools are in the first tools/list only for allowed accounts"
     expectSimulatorTools(text, expected);
   });
 
-  it.each([["allowed-2", 20], ["other-2", 0]])("%s sees %i non-chat simulator tools and the permitted chat tools over /sse", async (uid, expected) => {
+  it.each([["allowed-2", 22], ["other-2", 0]])("%s sees %i non-chat simulator tools and the permitted chat tools over /sse", async (uid, expected) => {
     const { access } = await signIn(uid);
     const stream = await sseOpen(access);
     await (await post(stream.path, access, { jsonrpc: "2.0", id: 2, method: "tools/list" })).text();

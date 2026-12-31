@@ -267,6 +267,13 @@ export class SimulatorClient {
     return { id: p.id, name: typeof p.name === "string" ? p.name : body.name, url };
   }
 
+  /** Never sent twice: a timeout leaves the picture possibly saved. No pass: the dashboard does the whole copy. */
+  async picture(projectId: string, body: Record<string, unknown>, timeoutMs: number, unsure: string): Promise<ApiResult> {
+    this.checkProjectId(projectId);
+    this.owner();
+    return this.dashboard(timeoutMs, c => c.simulatorPicture(projectId, body), unsure);
+  }
+
   private checkProjectId(projectId: string): void {
     if (!PROJECT_ID.test(projectId)) {
       throw new SimulatorError("NOT_FOUND", "That is not a simulator project_id. simulator_projects lists yours.");

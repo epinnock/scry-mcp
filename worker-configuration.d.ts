@@ -47,6 +47,8 @@ declare namespace Cloudflare {
     SIMULATOR_TOOLS_ENABLED?: string;
     SIMULATOR_GITHUB_TOOLS_ENABLED?: string;
     SIMULATOR_CHAT_TOOLS_ENABLED?: string;
+    SIMULATOR_PICTURES_TOOL_ENABLED?: string;
+    SIMULATOR_PHONE_TOOL_ENABLED?: string;
     /** simulator-mcp: the simulator service; a project pass is sent to this host only. */
     SIMULATOR_URL?: string;
     /** "1" registers the search_stock tool (feature stock-metasearch). Off by default; production unset until Gate B. */

@@ -4,7 +4,8 @@
  * `project_id` added and a `simulator_` prefix.
  *
  * Registered only when the wrangler var SIMULATOR_TOOLS_ENABLED is "1" (see src/mcp.ts). The two GitHub tools need
- * SIMULATOR_GITHUB_TOOLS_ENABLED "1" as well. The dashboard still
+ * SIMULATOR_GITHUB_TOOLS_ENABLED "1" as well, `simulator_add_picture` SIMULATOR_PICTURES_TOOL_ENABLED "1" and
+ * `simulator_set_device` SIMULATOR_PHONE_TOOL_ENABLED "1". The dashboard still
  * decides per account (switches `browser-simulator` and `simulator-mcp`, 404 until the person is let in).
  *
  * Privacy: one MCP_USAGE point per call (tool name, env, uid); on failure a diagnostic line with a fixed code, the
@@ -16,6 +17,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CALL_DEADLINE_MS, SimulatorClient, SimulatorError, UNSURE, type SimulatorAnswer, type SimulatorClientOptions, type SimulatorContent } from "./client";
 import { registerChatTools, type HostedChat } from "./chat";
+import { ADD_PICTURE_TOOL, registerPictureTool } from "./picture";
 import { DATA_NOTE, formatProjects, formatStarted, isClosedStatus, isNoTabError, isUnclearError, openLinkHint, wasNotDrawn } from "./format";
 
 export interface SimulatorToolContext extends SimulatorClientOptions {
@@ -25,6 +27,10 @@ export interface SimulatorToolContext extends SimulatorClientOptions {
   log: (tool: string, data: Record<string, unknown>) => void;
   /** Also register the GitHub tools (SIMULATOR_GITHUB_TOOLS_ENABLED). */
   github?: boolean;
+  /** Also register simulator_add_picture (SIMULATOR_PICTURES_TOOL_ENABLED). */
+  pictures?: boolean;
+  /** Also register simulator_set_device (SIMULATOR_PHONE_TOOL_ENABLED). */
+  phone?: boolean;
   /** Session-local storage, only when both simulator switches are enabled. */
   chat?: HostedChat;
 }
@@ -78,6 +84,18 @@ const FORWARDED: Forwarded[] = [
   t("app_errors", "Build errors and recent app logs.", {}, "read"),
   t("reload", "Start the app again from scratch (its state is lost). Edits already show live without this.", {}, "destroy"),
 ];
+
+/** The service's `set_device`. The service holds the phones, matches names and words every refusal. */
+const SET_DEVICE = t(
+  "set_device",
+  "Change the phone model of the simulator the person is looking at, or switch light/dark. 34 iPhones, including iPhone Duo (a wide 951x669 screen), iPhone Air, iPhone 18 Pro and Pro Max, iPhone SE. Changing the model restarts the app (its state is lost). simulator_status says which phone is showing and lists them all.",
+  { device: z.string().max(40).optional().describe("A phone id or name, such as iphone-duo"), appearance: z.enum(["light", "dark"]).optional().describe("light or dark, without restarting the app") },
+  "destroy",
+);
+export const SIMULATOR_PHONE_TOOL_NAME = `simulator_${SET_DEVICE.name}`;
+
+/** write_file and edit_file refuse a picture name with these words; only here is there a tool to point at. */
+const PICTURE_GUARD_WORDS = /^write_file saves text only\b/;
 
 export const SIMULATOR_TOOL_NAMES: readonly string[] = [
   "simulator_projects",
@@ -197,7 +215,11 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
   }
 
   async function forward(tool: string, projectId: string, args: Record<string, unknown>, changes: boolean, timeoutMs: number, signal?: AbortSignal): Promise<ToolResult> {
-    const answer = await client.call(projectId, tool, args, { changes, timeoutMs, signal });
+    let answer = await client.call(projectId, tool, args, { changes, timeoutMs, signal });
+    const [first] = answer.content;
+    if (context.pictures && answer.isError && (tool === "write_file" || tool === "edit_file") && first?.type === "text" && PICTURE_GUARD_WORDS.test(first.text)) {
+      answer = { ...answer, content: [{ type: "text", text: `${first.text.trimEnd()} Use ${ADD_PICTURE_TOOL}.` }] };
+    }
     return forwardedResult(tool, args, answer, changes);
   }
 
@@ -268,7 +290,7 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
       ),
   );
 
-  for (const f of FORWARDED) {
+  for (const f of context.phone ? [...FORWARDED, SET_DEVICE] : FORWARDED) {
     const name = `simulator_${f.name}`;
     server.registerTool(
       name,
@@ -279,11 +301,14 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
       },
       async (input: Record<string, unknown>, extra: { signal?: AbortSignal }) => {
         const { project_id, ...args } = input;
-        return run(name, () => forward(f.name, String(project_id), args, f.kind !== "read", f.timeoutMs, extra.signal));
+        // set_device with neither input only reads.
+        const changes = f.kind !== "read" && (f !== SET_DEVICE || Object.values(args).some(v => v !== undefined));
+        return run(name, () => forward(f.name, String(project_id), args, changes, f.timeoutMs, extra.signal));
       },
     );
   }
 
   if (context.github) registerGithubTools(server, client, run);
+  if (context.pictures) registerPictureTool(server, client, run);
   if (context.chat) registerChatTools(server, client, context, context.chat, run);
 }
