@@ -29,7 +29,7 @@ export const isNoTabError = (code: string, text: string): boolean => (code ? cod
  * `unchecked` and `no_access` are refusals here, unlike for a tool that acts in the tab.
  */
 const SEND_REFUSALS = new Set([
-  "stale", "conflicts", "no_changes", "workflow", "left_out", "importing", "branch_moved", "access_removed", "github_off",
+  "stale", "conflicts", "no_changes", "workflow", "left_out", "importing", "branch_moved", "latest_first", "too_many_pulls", "access_removed", "github_off",
   "unchecked", "github_busy", "github_refused", "github_gone", "too_big", "bad_request", "not_connected", "read_only",
   "no_access", "not_allowed", "not_found", "busy", "tool",
 ]);
