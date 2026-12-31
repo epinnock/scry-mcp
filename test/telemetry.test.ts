@@ -38,7 +38,7 @@ function trace(overrides: Partial<ImageCallTrace> = {}): ImageCallTrace {
     call: {
       startMs: 1_100,
       endMs: 8_000,
-      model: "gemini-3.1-flash-image-preview",
+      model: "gemini-nano-banana-3",
       viaGateway: true,
       status: "ok",
       httpStatus: 200,
@@ -90,7 +90,7 @@ describe("generate_image spans", () => {
     expect(llm.attrs).toMatchObject({
       "openinference.span.kind": "LLM",
       "llm.provider": "google",
-      "llm.model_name": "gemini-3.1-flash-image-preview",
+      "llm.model_name": "gemini-nano-banana-3",
       "llm.token_count.prompt": 12,
       "llm.token_count.completion": 1300,
       "llm.token_count.completion_details.reasoning": 10,
@@ -148,7 +148,7 @@ describe("generate_image spans", () => {
     expect(s.startTimeUnixNano).toBe("1100000000");
     expect(s.status).toEqual({ code: 1 });
     expect(s.attributes.find((a) => a.key === "llm.token_count.total")?.value).toEqual({ intValue: "1312" });
-    expect(s.attributes.find((a) => a.key === "llm.model_name")?.value).toEqual({ stringValue: "gemini-3.1-flash-image-preview" });
+    expect(s.attributes.find((a) => a.key === "llm.model_name")?.value).toEqual({ stringValue: "gemini-nano-banana-3" });
   });
 });
 
