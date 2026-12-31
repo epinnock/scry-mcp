@@ -31,6 +31,7 @@ import { registerCaptureTools } from "./captures/tools";
 import { registerAgentMessagingTools } from "./agents/tools";
 import { registerStockTools } from "./stock/tools";
 import { registerSimulatorTools } from "./simulator/tools";
+import { ADD_PICTURE_TOOL } from "./simulator/picture";
 import { ChatRequests } from "./simulator/chat-requests";
 import { ACCESS_TIMEOUT_MS, simulatorAccess } from "./simulator/access";
 import { StockBodyDeadlineError, StockBodyTooLargeError, readBodyCapped } from "./stock/body";
@@ -1135,6 +1136,9 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     return super.webSocketError(ws, error);
   }
 
+  /** simulator_add_picture is listed in this session, so generate_image may point at it. */
+  private pictureToolListed = false;
+
   private async simulatorListed(): Promise<boolean> {
     try {
       const uid = this.props?.firebaseUid;
@@ -1732,6 +1736,15 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
           });
         }
 
+        // The name simulator_add_picture takes (contract section 4).
+        if (uploadedKey && this.pictureToolListed) {
+          const stops = presignResult ? "This link stops in 1 hour. " : "";
+          content.push({
+            type: "text",
+            text: `Picture name: ${uploadedKey.split("/").pop()}\n${stops}To use it in a simulator app, call ${ADD_PICTURE_TOOL}.`,
+          });
+        }
+
         // Credits line: what this image cost and what is left.
         if (credits.refId && creditBalance) {
           content.push({ type: "text", text: creditsUsedLine(credits.amount, creditBalance.available, creditBalance.resets_at, credits.wallet?.orgName) });
@@ -1912,11 +1925,14 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     // pass it issued, reused for up to 240 s.
     // Keep this last: it waits on the dashboard, and whoever connects meanwhile must already find the other tools.
     if (this.env.SIMULATOR_TOOLS_ENABLED === "1" && (await this.simulatorListed())) {
+      this.pictureToolListed = this.env.SIMULATOR_PICTURES_TOOL_ENABLED === "1";
       registerSimulatorTools(this.server, {
         dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
         owner: () => this.props?.firebaseUid,
         serviceUrl: () => this.env.SIMULATOR_URL,
         github: this.env.SIMULATOR_GITHUB_TOOLS_ENABLED === "1",
+        pictures: this.pictureToolListed,
+        phone: this.env.SIMULATOR_PHONE_TOOL_ENABLED === "1",
         chat: this.env.SIMULATOR_CHAT_TOOLS_ENABLED === "1"
           ? { storage: this.ctx.storage, requests: this.chatRequests, waitUntil: done => this.ctx.waitUntil(done) }
           : undefined,

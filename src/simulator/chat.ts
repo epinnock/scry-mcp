@@ -65,6 +65,7 @@ const failures = new Map([
   ["no_access", "This project is no longer available to this account."],
   ["unchecked", "Scry could not check your access. Check the conversation in Studio."],
   ["not_found", "This chat connection is unavailable."],
+  ["interrupted", "The wait was interrupted. Your approval still stands. Call listen again."],
 ]);
 
 function invalidAnswer(): never {
@@ -77,7 +78,7 @@ function resultFor(tool: ChatTool, answer: SimulatorAnswer): ToolResult {
     const code = failures.has(answer.code) ? answer.code : "chat_error";
     const message = failures.get(code) ?? "The chat call failed. Check Studio before trying again.";
     return {
-      content: [{ type: "text", text: JSON.stringify({ error: "SIMULATOR_ERROR", code, message, retryable: false }) }],
+      content: [{ type: "text", text: JSON.stringify({ error: "SIMULATOR_ERROR", code, message, retryable: code === "interrupted" }) }],
       isError: true, _meta: { error: code },
     };
   }

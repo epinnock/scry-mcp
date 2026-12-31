@@ -19,6 +19,9 @@
     // simulator-github: "1" lists simulator_github_changes and simulator_send_to_github. Who may send is decided by the
     // dashboard switch simulator-github and the simulator service. Kill switch: remove this line.
     "SIMULATOR_GITHUB_TOOLS_ENABLED": "1",
+    // simulator_add_picture and simulator_set_device are listed only when "1"; the dashboard switches decide who.
+    "SIMULATOR_PICTURES_TOOL_ENABLED": "1",
+    "SIMULATOR_PHONE_TOOL_ENABLED": "1",
     // mcp-analytics (Gate B 2026-10-08): tool-call events go to the standard logs and to PostHog prod project 625582
     // (secret POSTHOG_PROJECT_TOKEN; sends nothing without it). Kill switch: set this to "log".
     "ANALYTICS_SINKS": "log,posthog",
@@ -157,6 +160,9 @@
         "SIMULATOR_CHAT_TOOLS_ENABLED": "1",
         // simulator-github: simulator_github_changes and simulator_send_to_github; see the top-level comment.
         "SIMULATOR_GITHUB_TOOLS_ENABLED": "1",
+        // simulator_add_picture and simulator_set_device are listed only when "1"; the dashboard switches decide who.
+        "SIMULATOR_PICTURES_TOOL_ENABLED": "1",
+        "SIMULATOR_PHONE_TOOL_ENABLED": "1",
         "STOCK_TOOLS_ENABLED": "1",
         "STOCK_SERVICE_URL": "https://scry-stock-service-staging.epinnock.workers.dev",
         "SCRY_DASHBOARD_API_URL": "https://dashboard-stage.scrymore.com"

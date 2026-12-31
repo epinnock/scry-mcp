@@ -185,6 +185,11 @@ export class DashboardAgentClient {
   simulatorPass(projectId: string): Promise<ApiResult> {
     return this.request("POST", `/api/agent/simulator/projects/${encodeURIComponent(projectId)}/pass`, {}, "manual");
   }
+
+  /** Copies a picture Scry already has into a project (feature simulator-pictures-phone). */
+  simulatorPicture(projectId: string, body: Record<string, unknown>): Promise<ApiResult> {
+    return this.request("POST", `/api/agent/simulator/projects/${encodeURIComponent(projectId)}/picture`, body, "manual");
+  }
 }
 
 function queryString(q: Record<string, string | number | undefined>): string {

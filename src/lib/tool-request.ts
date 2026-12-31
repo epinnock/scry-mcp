@@ -380,6 +380,8 @@ export const NO_AGENT_ARGS_TOOLS: ReadonlySet<string> = new Set([
   "simulator_reload",
   "simulator_github_changes",
   "simulator_send_to_github",
+  "simulator_add_picture",
+  "simulator_set_device",
   // Conversation content, pairing codes and listener proofs stay out of agent-supplied analytics.
   "simulator_chat_connect",
   "simulator_chat_listen",

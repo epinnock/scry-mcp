@@ -298,6 +298,17 @@ describe("hosted chat transport", () => {
     expect(f.stored.size).toBe(0);
   });
 
+  it("says an interrupted wait kept its approval and may be listened to again", async () => {
+    const f = fixture();
+    const call = await f.open();
+    await call("connect");
+    f.callbacks.service = ({ packet }) => response(packet, {
+      isError: true, _meta: { error: "interrupted" }, content: [{ type: "text", text: "upstream words" }],
+    });
+    const result = await call("listen");
+    expect(result).toMatchObject({ error: true, code: "interrupted", data: { error: "SIMULATOR_ERROR", retryable: true, message: "The wait was interrupted. Your approval still stands. Call listen again." } });
+  });
+
   it("returns a fixed failure for stopped turns, unknown errors and unexpected service content", async () => {
     const f = fixture();
     const call = await f.open();

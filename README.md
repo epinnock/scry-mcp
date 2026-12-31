@@ -153,6 +153,10 @@ the link, status, edit, status, look.
 | `simulator_status(project_id, wait_s?)` | `closed`, `building`, `ready` or `failed` |
 | `simulator_list_files`, `_read_file`, `_write_file`, `_edit_file`, `_delete_file` | The project's files (work with the tab closed; nothing builds until it is open) |
 | `simulator_read_screen`, `_tap`, `_type_text`, `_press_key`, `_scroll`, `_swipe`, `_wait_for`, `_screenshot`, `_app_errors`, `_reload` | The running app in the person's tab; screenshots are MCP images |
+| `simulator_add_picture(project_id, path, picture? \| capture_id? \| link?, from?, replace?, max_side?)` | Copies a picture Scry already has (from `generate_image`, a snip or an old Scry link) into the project and answers with the `require()` line. A copied private snip can be seen by everyone who can open the project. Listed with `SIMULATOR_PICTURES_TOOL_ENABLED="1"`, when `generate_image` also names the picture |
+| `simulator_set_device(project_id, device?, appearance?)` | Changes the phone model in the person's tab (restarts the app) or switches light/dark. Listed with `SIMULATOR_PHONE_TOOL_ENABLED="1"` |
+
+The dashboard switches `simulator-pictures` and `simulator-phone-model` decide who may use the last two.
 
 Projects and passes come from the dashboard (`/api/agent/simulator/*`, the signed `X-Scry-Caller` hop); the
 dashboard's `browser-simulator` switch and workspace roles decide who may. The other tools go to
