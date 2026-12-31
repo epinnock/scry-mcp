@@ -227,7 +227,7 @@ describe.each(["shadow", "enforce"] as const)("generate_image credits: CREDITS_M
     });
     expect(reserve.body.ref_id).toMatch(/^mcp-image:[0-9a-f-]{36}$/);
     expect(settle.body.ref_id).toBe(reserve.body.ref_id);
-    expect(settle.body.reason).toBe("gemini-3.1-flash-image-preview · 9 in · 1290 out (1290 image) · 1299 total tokens");
+    expect(settle.body.reason).toBe("gemini-nano-banana-3 · 9 in · 1290 out (1290 image) · 1299 total tokens");
   });
 
   it("reserves 150 (mcp.image.quality) for a quality image", async () => {
@@ -237,7 +237,7 @@ describe.each(["shadow", "enforce"] as const)("generate_image credits: CREDITS_M
       expect(r.structuredContent).toMatchObject({ credits_used: 150 });
     });
     expect(ledger[0].body.task).toBe("mcp.image.quality");
-    expect(String(ledger[1].body.reason)).toMatch(/^gemini-3-pro-image-preview · /);
+    expect(String(ledger[1].body.reason)).toMatch(/^gemini-3-pro-image · /);
   });
 
   it("releases the hold (failed, refunded) and never settles when Gemini fails", async () => {

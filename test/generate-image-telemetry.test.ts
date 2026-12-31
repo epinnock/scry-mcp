@@ -105,7 +105,7 @@ describe("generate_image through the AI Gateway", () => {
     });
     expect(calls).toHaveLength(1);
     const [c] = calls;
-    expect(c.url).toBe(`${GATEWAY}/google-ai-studio/v1beta/models/gemini-3.1-flash-image-preview:generateContent`);
+    expect(c.url).toBe(`${GATEWAY}/google-ai-studio/v1beta/models/gemini-nano-banana-3:generateContent`);
     expect(c.url).not.toContain("key=");
     expect(c.url).not.toContain(GEMINI_KEY);
     expect(c.headers.get("x-goog-api-key")).toBe(GEMINI_KEY);
@@ -124,7 +124,7 @@ describe("generate_image through the AI Gateway", () => {
       expect((await client.callTool(call)).isError).not.toBe(true);
     });
     const [c] = calls;
-    expect(c.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent");
+    expect(c.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent");
     expect(c.headers.get("x-goog-api-key")).toBe(GEMINI_KEY);
     expect([...c.headers.keys()].filter((k) => k.startsWith("cf-aig"))).toEqual([]);
     // The request body itself is unchanged: reference image first, then the prompt.
@@ -163,7 +163,7 @@ describe("generate_image traces", () => {
     expect(spans[0].traceId).toBe(traceIdFor(msg.run_id));
     const attr = (i: number, k: string) => spans[i].attributes.find((a) => a.key === k)?.value;
     expect(attr(1, "llm.token_count.total")).toEqual({ intValue: "1299" });
-    expect(attr(1, "llm.model_name")).toEqual({ stringValue: "gemini-3.1-flash-image-preview" });
+    expect(attr(1, "llm.model_name")).toEqual({ stringValue: "gemini-nano-banana-3" });
     expect(String(attr(1, "llm.output_messages.0.message.contents.1.message_content.image.image.url")?.stringValue))
       .toMatch(/^scry-r2:\/\/scry-component-snapshot-bucket-staging\/generated\/gen-test-user\/\d+-[0-9a-f]{12}\.png$/);
     expect(attr(0, "user.id")).toEqual({ stringValue: props.firebaseUid });
@@ -228,16 +228,41 @@ describe("generate_image request body", () => {
       expect((result.structuredContent as { generatedImage: { aspectRatio: string } }).generatedImage.aspectRatio).toBe("16:9");
     });
     const body = JSON.parse(calls[0].body);
-    expect(body.generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" } });
+    expect(body.generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" }, thinkingConfig: { thinkingLevel: "minimal" } });
     expect(body.generationConfig).not.toHaveProperty("aspect_ratio");
+  });
+
+  it("skips draft images and text marked as thought", async () => {
+    mockUpstreams(() => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [
+      { text: "draft", thought: true },
+      { inlineData: { data: "ZHJhZnQ=", mimeType: "image/png" }, thought: true },
+      { inlineData: { data: "ZmluYWw=", mimeType: "image/jpeg" } },
+    ] } }] }));
+    await withClient({}, async (client) => {
+      const result = await client.callTool({ name: "generate_image", arguments: { prompt: "banner" } });
+      expect((result.content as { type: string; data?: string }[]).find((c) => c.type === "image")?.data).toBe("ZmluYWw=");
+    });
+  });
+
+  it("quality uses Nano Banana Pro and sends no thinkingConfig", async () => {
+    const calls = mockUpstreams();
+    await withClient({}, async (client) => {
+      const result = await client.callTool({ name: "generate_image", arguments: { prompt: "banner", aspect_ratio: "16:9", quality: "quality" } });
+      expect(result.isError).not.toBe(true);
+    });
+    const [c] = calls;
+    expect(c.url).toContain("/models/gemini-3-pro-image:generateContent");
+    expect(JSON.parse(c.body).generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" } });
   });
 
   it("omits imageConfig when no aspect_ratio is given (Gemini default)", async () => {
     const calls = mockUpstreams();
     await withClient({ LLM_GATEWAY_URL: undefined }, async (client) => {
-      expect((await client.callTool({ name: "generate_image", arguments: { prompt: "banner" } })).isError).not.toBe(true);
+      const result = await client.callTool({ name: "generate_image", arguments: { prompt: "banner" } });
+      expect(result.isError).not.toBe(true);
+      expect((result.structuredContent as { generatedImage: object }).generatedImage).not.toHaveProperty("aspectRatio");
     });
-    expect(JSON.parse(calls[0].body).generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"] });
+    expect(JSON.parse(calls[0].body).generationConfig).toEqual({ responseModalities: ["TEXT", "IMAGE"], thinkingConfig: { thinkingLevel: "minimal" } });
   });
 });
 

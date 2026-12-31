@@ -91,9 +91,11 @@ const IMAGE_GENERATION_TIMEOUT_MS = 60_000;      // 60s timeout — Gemini image
 // Gemini image generation config
 const VALID_ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9"] as const;
 const VALID_QUALITY_PRESETS = ["fast", "quality"] as const;
-const GEMINI_MODELS: Record<string, string> = {
-  fast: "gemini-3.1-flash-image-preview",
-  quality: "gemini-3-pro-image-preview",
+// fast = Nano Banana 3, quality = Nano Banana Pro. Nano Banana 3 thinks at
+// "medium" by default, which takes 14-23 s per image; "minimal" takes about 6 s.
+const GEMINI_MODELS: Record<(typeof VALID_QUALITY_PRESETS)[number], { model: string; thinkingLevel?: string }> = {
+  fast: { model: "gemini-nano-banana-3", thinkingLevel: "minimal" },
+  quality: { model: "gemini-3-pro-image" },
 };
 
 // MCP Apps widget resource URIs
@@ -438,8 +440,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     options: { aspectRatio?: string; quality?: string; referenceImages?: string[] } = {},
     trace: { runId: string; call?: NonNullable<ImageCallTrace["call"]> } = { runId: currentRequestId() ?? mintRequestId() },
   ): Promise<{ base64: string; mimeType: string; model: string; usage: ImageTokenUsage | null }> {
-    const quality = options.quality || "fast";
-    const model = GEMINI_MODELS[quality] || GEMINI_MODELS.fast;
+    const { model, thinkingLevel } = options.quality === "quality" ? GEMINI_MODELS.quality : GEMINI_MODELS.fast;
     // Throws LlmGatewayConfigError (before any request) when the gateway is on
     // without its token; the handler reports that as SERVER_MISCONFIGURED.
     const route = llmRoute(this.env, "google-ai-studio", {
@@ -475,6 +476,9 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
     // either rejects the request (400) or ignores it and returns 1:1.
     if (options.aspectRatio) {
       generationConfig.imageConfig = { aspectRatio: options.aspectRatio };
+    }
+    if (thinkingLevel) {
+      generationConfig.thinkingConfig = { thinkingLevel };
     }
 
     const requestBody: Record<string, unknown> = {
@@ -534,6 +538,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         content?: {
           parts?: Array<{
             text?: string;
+            thought?: boolean;
             inlineData?: { mimeType: string; data: string };
           }>;
         };
@@ -556,11 +561,13 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
       );
     }
 
-    const text = (candidate.content?.parts ?? []).map(p => p.text).filter(Boolean).join("\n");
+    // Thinking models can return drafts as "thought" parts: never show or keep those.
+    const answerParts = (candidate.content?.parts ?? []).filter(p => !p.thought);
+    const text = answerParts.map(p => p.text).filter(Boolean).join("\n");
     call.outputText = text || null;
 
     // Find the image part in the response
-    const imagePart = candidate.content?.parts?.find(p => p.inlineData);
+    const imagePart = answerParts.find(p => p.inlineData);
     if (!imagePart?.inlineData) {
       call.status = "no_image";
       call.error = "no image data in response";
@@ -1556,8 +1563,8 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         ].join("\n"),
         inputSchema: {
           prompt: z.string().min(1).max(MAX_PROMPT_LENGTH).describe("Description of the image to generate (e.g. 'A blue primary button with rounded corners')"),
-          aspect_ratio: z.enum(VALID_ASPECT_RATIOS).optional().describe("Image aspect ratio (default: 1:1)"),
-          quality: z.enum(VALID_QUALITY_PRESETS).optional().describe("Generation quality: 'fast' (Gemini 3.1 Flash) or 'quality' (Gemini 3 Pro)"),
+          aspect_ratio: z.enum(VALID_ASPECT_RATIOS).optional().describe("Image aspect ratio. If omitted, the model picks the shape"),
+          quality: z.enum(VALID_QUALITY_PRESETS).optional().describe("Generation quality: 'fast' (Nano Banana 3, the default) or 'quality' (Nano Banana Pro)"),
           reference_image: z.string().optional().describe("(Deprecated) Single base64 reference image. Use reference_images instead."),
           reference_images: z.array(z.string()).optional().describe("Array of base64 reference images for img2img style transfer"),
         },
@@ -1733,7 +1740,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         const generatedAt = new Date().toISOString();
         const structuredImage: Record<string, unknown> = {
           prompt,
-          aspectRatio: aspect_ratio || "1:1",
+          ...(aspect_ratio ? { aspectRatio: aspect_ratio } : {}),
           quality: quality || "fast",
           model: genResult.model,
           mimeType: genResult.mimeType,
