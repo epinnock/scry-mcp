@@ -955,9 +955,9 @@ describe("GitHub tools: listed only behind SIMULATOR_GITHUB_TOOLS_ENABLED", () =
     return tools;
   };
 
-  it("is \"1\" on stage and absent from production", () => {
+  it("is \"1\" on stage and in production", () => {
     const [prod, stage] = wranglerRaw.split('"staging": {');
-    expect(prod).not.toContain('"SIMULATOR_GITHUB_TOOLS_ENABLED":');
+    expect(prod).toContain('"SIMULATOR_GITHUB_TOOLS_ENABLED": "1"');
     expect(stage).toContain('"SIMULATOR_GITHUB_TOOLS_ENABLED": "1"');
   });
 
