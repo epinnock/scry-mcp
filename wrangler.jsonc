@@ -15,7 +15,7 @@
     "SIMULATOR_TOOLS_ENABLED": "1",
     "SIMULATOR_URL": "https://scry-simulator.epinnock.workers.dev",
     // Only "1" lists the four opt-in chat tools. Project access and Studio approval are always checked.
-    "SIMULATOR_CHAT_TOOLS_ENABLED": "0",
+    "SIMULATOR_CHAT_TOOLS_ENABLED": "1",
     // simulator-github: "1" lists simulator_github_changes and simulator_send_to_github. Who may send is decided by the
     // dashboard switch simulator-github and the simulator service. Kill switch: remove this line.
     "SIMULATOR_GITHUB_TOOLS_ENABLED": "1",
