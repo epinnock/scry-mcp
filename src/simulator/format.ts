@@ -23,7 +23,19 @@ const NOT_RUN_CODES = new Set(["no_tab", "busy"]);
 export const isNoTabError = (code: string, text: string): boolean => (code ? code === "no_tab" : NO_TAB_WORDS.test(text));
 
 /** A failed call to a changing tool: may it have changed something all the same? */
+/**
+ * The codes of `send_to_github` that are the service's own refusals. Every other code, or none, means the send's
+ * outcome is not known (`internal`, `github_unreachable` and `github_cut` can follow a write whose answer was lost).
+ * `unchecked` and `no_access` are refusals here, unlike for a tool that acts in the tab.
+ */
+const SEND_REFUSALS = new Set([
+  "stale", "conflicts", "no_changes", "workflow", "left_out", "importing", "branch_moved", "access_removed", "github_off",
+  "unchecked", "github_busy", "github_refused", "github_gone", "too_big", "bad_request", "not_connected", "read_only",
+  "no_access", "not_allowed", "not_found",
+]);
+
 export function isUnclearError(tool: string, args: Record<string, unknown>, code: string, text: string): boolean {
+  if (tool === "send_to_github") return !SEND_REFUSALS.has(code ?? "");
   if (NOT_RUN_CODES.has(code) || isNoTabError(code, text)) return false;
   // reload restarts the app first, and type_text taps `into` before it looks for a focused field.
   if (tool === "reload") return true;

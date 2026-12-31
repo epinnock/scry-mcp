@@ -149,6 +149,8 @@
         // simulator-mcp: ON in stage too; see the top-level comment.
         "SIMULATOR_TOOLS_ENABLED": "1",
         "SIMULATOR_URL": "https://scry-simulator-stage.epinnock.workers.dev",
+        // simulator-github: simulator_github_changes and simulator_send_to_github, on in stage only.
+        "SIMULATOR_GITHUB_TOOLS_ENABLED": "1",
         "STOCK_TOOLS_ENABLED": "1",
         "STOCK_SERVICE_URL": "https://scry-stock-service-staging.epinnock.workers.dev",
         "SCRY_DASHBOARD_API_URL": "https://dashboard-stage.scrymore.com"

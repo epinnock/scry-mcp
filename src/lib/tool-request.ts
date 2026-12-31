@@ -378,6 +378,8 @@ export const NO_AGENT_ARGS_TOOLS: ReadonlySet<string> = new Set([
   "simulator_screenshot",
   "simulator_app_errors",
   "simulator_reload",
+  "simulator_github_changes",
+  "simulator_send_to_github",
 ]);
 
 /** Wrap `handler` (and inject the analytics arguments into `schema`) when analytics is on. */

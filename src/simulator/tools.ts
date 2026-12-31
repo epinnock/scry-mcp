@@ -3,7 +3,8 @@
  * then work on it with the same file and screen tools the simulator service offers its `sk-sim-` keys, each with a
  * `project_id` added and a `simulator_` prefix.
  *
- * Registered only when the wrangler var SIMULATOR_TOOLS_ENABLED is "1" (see src/mcp.ts). The dashboard still
+ * Registered only when the wrangler var SIMULATOR_TOOLS_ENABLED is "1" (see src/mcp.ts). The two GitHub tools need
+ * SIMULATOR_GITHUB_TOOLS_ENABLED "1" as well. The dashboard still
  * decides per account (switches `browser-simulator` and `simulator-mcp`, 404 until the person is let in).
  *
  * Privacy: one MCP_USAGE point per call (tool name, env, uid); on failure a diagnostic line with a fixed code, the
@@ -13,7 +14,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { SimulatorClient, SimulatorError, UNSURE, type SimulatorAnswer, type SimulatorClientOptions, type SimulatorContent } from "./client";
+import { CALL_DEADLINE_MS, SimulatorClient, SimulatorError, UNSURE, type SimulatorAnswer, type SimulatorClientOptions, type SimulatorContent } from "./client";
 import { DATA_NOTE, formatProjects, formatStarted, isClosedStatus, isNoTabError, isUnclearError, openLinkHint, wasNotDrawn } from "./format";
 
 export interface SimulatorToolContext extends SimulatorClientOptions {
@@ -21,9 +22,11 @@ export interface SimulatorToolContext extends SimulatorClientOptions {
   checkRateLimit: () => boolean;
   /** `tool` alone records usage; `tool:error` writes a diagnostic line (fixed words, status, latency only). */
   log: (tool: string, data: Record<string, unknown>) => void;
+  /** Also register the GitHub tools (SIMULATOR_GITHUB_TOOLS_ENABLED). */
+  github?: boolean;
 }
 
-type ToolResult = { content: SimulatorContent[]; isError?: boolean };
+type ToolResult = { content: SimulatorContent[]; isError?: boolean; _meta?: { error: string } };
 
 const textResult = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
 const errorResult = (code: string, message: string, retryable: boolean, detail: Record<string, unknown> = {}): ToolResult => ({
@@ -98,6 +101,76 @@ function forwardedResult(tool: string, args: Record<string, unknown>, answer: Si
   }
   const closed = (tool === "status" && isClosedStatus(text)) || (["write_file", "edit_file", "delete_file"].includes(tool) && wasNotDrawn(answer.code, text));
   return closed ? { content: [...answer.content, { type: "text", text: openLinkHint(answer.url) }] } : { content: answer.content };
+}
+
+export const SIMULATOR_GITHUB_TOOL_NAMES = ["simulator_github_changes", "simulator_send_to_github"];
+
+const SEND_UNSURE =
+  "It may or may not have been sent, and the send may still be running: call simulator_github_changes before sending again.";
+
+/**
+ * A GitHub tool's answer. Unlike `forwardedResult`, a refusal keeps the service's code, and the words are never
+ * matched: they can hold file paths.
+ */
+function githubResult(tool: string, args: Record<string, unknown>, answer: SimulatorAnswer): ToolResult {
+  if (!answer.isError) return { content: answer.content };
+  const text = answer.content.map(c => (c.type === "text" ? c.text : "")).join("\n");
+  if (tool === "send_to_github" && isUnclearError(tool, args, answer.code, text)) {
+    return errorResult("UNCLEAR", `${text} ${SEND_UNSURE}`, false);
+  }
+  const code = /^[a-z_]{1,40}$/.test(answer.code ?? "") ? answer.code : undefined;
+  return { ...errorResult("SIMULATOR_ERROR", text, false, { code }), ...(code && { _meta: { error: code } }) };
+}
+
+/** `simulator_github_changes` and `simulator_send_to_github`. A send's lost answer is UNCLEAR, with its own advice. */
+function registerGithubTools(
+  server: McpServer,
+  client: SimulatorClient,
+  run: (tool: string, work: () => Promise<ToolResult>) => Promise<ToolResult>,
+): void {
+  const [changesName, sendName] = SIMULATOR_GITHUB_TOOL_NAMES;
+
+  server.registerTool(
+    changesName,
+    {
+      description: `List what would be sent to GitHub: the repository, each changed file, what is left out, and the pull request if there is one. The last line is \`rev\`, which ${sendName} needs. ${DATA_NOTE}`,
+      inputSchema: { project_id: PROJECT_ID },
+      annotations: annotations("read"),
+    },
+    async ({ project_id }, extra) =>
+      run(changesName, async () => {
+        const answer = await client.call(project_id, "github_changes", {}, { changes: false, timeoutMs: READ_TIMEOUT_MS, signal: extra.signal });
+        return githubResult("github_changes", {}, answer);
+      }),
+  );
+
+  server.registerTool(
+    sendName,
+    {
+      description: `Send the project's changes to GitHub as a pull request. Only when the person has asked for it. The first send opens a pull request; later ones add a commit to it while it is open. It never merges. Call ${changesName} first and pass its rev. ${DATA_NOTE}`,
+      inputSchema: {
+        project_id: PROJECT_ID,
+        title: z.string().min(1).max(200).regex(/^[^\r\n]*$/, "one line").describe("Title of the pull request, in one line"),
+        note: z.string().max(20_000).optional().describe("Text of the pull request"),
+        rev: z.number().int().describe(`The rev from ${changesName}`),
+      },
+      annotations: { ...annotations("change"), openWorldHint: true },
+    },
+    async ({ project_id, ...args }, extra) =>
+      run(sendName, async () => {
+        try {
+          // All of the call's deadline: a send makes many GitHub requests of up to 30 s each, and clients give up at 60 s.
+          const answer = await client.call(project_id, "send_to_github", args, { changes: true, timeoutMs: CALL_DEADLINE_MS, signal: extra.signal });
+          return githubResult("send_to_github", args, answer);
+        } catch (error) {
+          // The client ends a message with UNSURE exactly when the service may have been reached.
+          if (error instanceof SimulatorError && error.message.endsWith(UNSURE)) {
+            throw new SimulatorError("UNCLEAR", SEND_UNSURE, false, {}, error.status);
+          }
+          throw error;
+        }
+      }),
+  );
 }
 
 export function registerSimulatorTools(server: McpServer, context: SimulatorToolContext): void {
@@ -207,4 +280,6 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
       },
     );
   }
+
+  if (context.github) registerGithubTools(server, client, run);
 }
