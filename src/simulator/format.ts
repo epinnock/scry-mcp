@@ -31,7 +31,7 @@ export const isNoTabError = (code: string, text: string): boolean => (code ? cod
 const SEND_REFUSALS = new Set([
   "stale", "conflicts", "no_changes", "workflow", "left_out", "importing", "branch_moved", "access_removed", "github_off",
   "unchecked", "github_busy", "github_refused", "github_gone", "too_big", "bad_request", "not_connected", "read_only",
-  "no_access", "not_allowed", "not_found",
+  "no_access", "not_allowed", "not_found", "busy", "tool",
 ]);
 
 export function isUnclearError(tool: string, args: Record<string, unknown>, code: string, text: string): boolean {
