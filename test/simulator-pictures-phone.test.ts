@@ -322,6 +322,12 @@ describe("simulator_add_picture", () => {
         }
       }, overrides);
     }
+    vi.restoreAllMocks();
+    mockWorld({ sim: () => coded(refusal) });
+    await withClient(async client => {
+      const result = await call(client, "simulator_write_file", { project_id: PID, path: "a.png", text: "x" });
+      expect(errorOf(result)).toMatchObject({ error: "SIMULATOR_ERROR", message: `${refusal} Use simulator_add_picture.` });
+    }, ON);
   });
 });
 

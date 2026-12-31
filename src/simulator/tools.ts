@@ -217,7 +217,7 @@ export function registerSimulatorTools(server: McpServer, context: SimulatorTool
   async function forward(tool: string, projectId: string, args: Record<string, unknown>, changes: boolean, timeoutMs: number, signal?: AbortSignal): Promise<ToolResult> {
     let answer = await client.call(projectId, tool, args, { changes, timeoutMs, signal });
     const [first] = answer.content;
-    if (context.pictures && answer.isError && (tool === "write_file" || tool === "edit_file") && first.type === "text" && PICTURE_GUARD_WORDS.test(first.text)) {
+    if (context.pictures && answer.isError && (tool === "write_file" || tool === "edit_file") && first?.type === "text" && PICTURE_GUARD_WORDS.test(first.text)) {
       answer = { ...answer, content: [{ type: "text", text: `${first.text.trimEnd()} Use ${ADD_PICTURE_TOOL}.` }] };
     }
     return forwardedResult(tool, args, answer, changes);

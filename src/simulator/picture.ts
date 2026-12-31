@@ -102,7 +102,7 @@ function saved(data: Record<string, unknown>, from: string | undefined): string 
   const shown = cleanName(path);
   return [
     `Saved ${shown} (${width} x ${height}, ${Math.max(1, Math.round((bytes as number) / 1024))} KB).`,
-    useLine(shown, from),
+    useLine(cleanName(path, 500), from),
     open === true ? "The open app has it." : "No Studio tab is open, so nothing shows yet.",
     replaced === true
       ? "Replaced the old file. Code that already uses this name now shows the new picture."
