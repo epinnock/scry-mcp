@@ -1050,7 +1050,7 @@ describe("GitHub tools: a lost answer is UNCLEAR, a refusal is not", () => {
     expect(world.sim).toHaveLength(1);
   });
 
-  it.each(["stale", "conflicts", "no_changes", "workflow", "left_out", "importing", "branch_moved", "access_removed", "github_off", "unchecked", "github_busy", "github_refused", "github_gone", "too_big", "bad_request", "not_connected", "read_only", "no_access", "not_allowed", "not_found", "busy", "tool"])(
+  it.each(["stale", "conflicts", "no_changes", "workflow", "left_out", "importing", "branch_moved", "latest_first", "too_many_pulls", "pull_closed", "access_removed", "github_off", "unchecked", "github_busy", "github_refused", "github_gone", "too_big", "bad_request", "not_connected", "read_only", "no_access", "not_allowed", "not_found", "busy", "tool"])(
     "%s is a refusal: its code and message are kept",
     async code => {
       const { result } = await sendOnce(() => coded("words from the service no tab is open", code));
