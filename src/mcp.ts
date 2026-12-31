@@ -1888,6 +1888,7 @@ export class ScryMCP extends McpAgent<Env, unknown, AuthProps> {
         dashboard: timeoutMs => this.dashboardAgentClient(timeoutMs),
         owner: () => this.props?.firebaseUid,
         serviceUrl: () => this.env.SIMULATOR_URL,
+        github: this.env.SIMULATOR_GITHUB_TOOLS_ENABLED === "1",
         requestId: currentRequestId,
         checkRateLimit: () => this.checkRateLimit(),
         log: (tool, data) => (tool.includes(":") ? this.logDiagnostic(tool, data) : this.log(tool, data)),

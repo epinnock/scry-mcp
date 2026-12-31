@@ -9,6 +9,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { jwtVerify } from "jose";
+import * as Sentry from "@sentry/cloudflare";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NO_AGENT_ARGS_TOOLS } from "../src/lib/tool-request";
 import { ScryMCP, type AuthProps } from "../src/mcp";
@@ -18,6 +19,8 @@ import { DashboardAgentClient } from "../src/issues/client";
 import { beforeBreadcrumb } from "../src/lib/sentry-options";
 import { DASHBOARD_AGENT_AUDIENCE } from "../src/utils/caller-assertion";
 import wranglerRaw from "../wrangler.jsonc?raw";
+
+vi.mock("@sentry/cloudflare", async importOriginal => ({ ...(await importOriginal<typeof import("@sentry/cloudflare")>()), captureException: vi.fn() }));
 
 declare module "cloudflare:test" {
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- Workers pool environment augmentation.
@@ -931,5 +934,205 @@ describe("Sentry breadcrumbs", () => {
       expect(crumb.data.url).not.toContain(PID);
       expect(crumb.data.url).toContain("<project>");
     }
+  });
+});
+
+const GH = { SIMULATOR_GITHUB_TOOLS_ENABLED: "1" } as Partial<Env>;
+const SEND = "simulator_send_to_github";
+const CHANGES_TOOL = "simulator_github_changes";
+const SEND_ARGS = { project_id: PID, title: "Fix the list", note: "Details", rev: 7 };
+
+describe("GitHub tools: listed only behind SIMULATOR_GITHUB_TOOLS_ENABLED", () => {
+  const list = async (overrides: Partial<Env>) => {
+    let tools: Awaited<ReturnType<Client["listTools"]>>["tools"] = [];
+    mockWorld();
+    await withClient(async client => {
+      tools = (await client.listTools()).tools;
+    }, overrides);
+    return tools;
+  };
+
+  it("is \"1\" on stage and absent from production", () => {
+    const [prod, stage] = wranglerRaw.split('"staging": {');
+    expect(prod).not.toContain('"SIMULATOR_GITHUB_TOOLS_ENABLED":');
+    expect(stage).toContain('"SIMULATOR_GITHUB_TOOLS_ENABLED": "1"');
+  });
+
+  it("any value but \"1\", or none: the tool list is exactly as without the variable", async () => {
+    const before = await list({ SIMULATOR_GITHUB_TOOLS_ENABLED: undefined } as Partial<Env>);
+    expect(before.filter(t => t.name.startsWith("simulator_")).map(t => t.name)).toEqual(TOOLS);
+    for (const flag of ["0", "", "on", "true"]) {
+      expect(await list({ SIMULATOR_GITHUB_TOOLS_ENABLED: flag } as Partial<Env>), flag).toEqual(before);
+    }
+  });
+
+  it("\"1\": adds the two tools and changes no other; off with the simulator tools off", async () => {
+    const before = await list({});
+    const after = await list(GH);
+    expect(after.filter(t => t.name !== SEND && t.name !== CHANGES_TOOL)).toEqual(before);
+    expect(after.length).toBe(before.length + 2);
+    const off = await list({ ...GH, SIMULATOR_TOOLS_ENABLED: "0" });
+    expect(off.filter(t => t.name.startsWith("simulator_"))).toEqual([]);
+  });
+
+  it("has the contract's descriptions, inputs and annotations", async () => {
+    const tools = Object.fromEntries((await list(GH)).map(t => [t.name, t]));
+    const changes = tools[CHANGES_TOOL];
+    expect(changes.description).toContain("List what would be sent to GitHub: the repository, each changed file, what is left out, and the pull request if there is one. The last line is `rev`, which simulator_send_to_github needs.");
+    expect(Object.keys(changes.inputSchema.properties!)).toEqual(["project_id"]);
+    expect(changes.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    const send = tools[SEND];
+    expect(send.description).toContain("Send the project's changes to GitHub as a pull request. Only when the person has asked for it. The first send opens a pull request; later ones add a commit to it while it is open. It never merges. Call simulator_github_changes first and pass its rev.");
+    expect(send.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+    expect(Object.keys(send.inputSchema.properties!).sort()).toEqual(["note", "project_id", "rev", "title"]);
+    expect([...(send.inputSchema.required as string[])].sort()).toEqual(["project_id", "rev", "title"]);
+    expect(send.inputSchema.properties).toMatchObject({ title: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 20000 }, rev: { type: "integer" } });
+  });
+
+  it("refuses a title of two lines or an over-long one before anything is asked", async () => {
+    const world = mockWorld();
+    await withClient(async client => {
+      for (const title of ["a\nb", "a".repeat(201), ""]) {
+        expect((await call(client, SEND, { ...SEND_ARGS, title })).isError).toBe(true);
+      }
+    }, GH);
+    expect(world.sim).toHaveLength(0);
+  });
+
+  it("forwards each call under the service's name, without project_id", async () => {
+    const world = mockWorld({ sim: r => rpc(r.body.params.name === "github_changes" ? "acme/app main\nrev: 7" : "Sent. Pull request #3: https://github.com/acme/app/pull/3") });
+    await withClient(async client => {
+      expect(textOf(await call(client, CHANGES_TOOL, { project_id: PID }))).toBe("acme/app main\nrev: 7");
+      const sent = await call(client, SEND, SEND_ARGS);
+      expect(sent.isError).toBeFalsy();
+      expect(textOf(sent)).toContain("Pull request #3");
+    }, GH);
+    expect(world.sim.map(r => r.body.params)).toEqual([
+      { name: "github_changes", arguments: {} },
+      { name: "send_to_github", arguments: { title: "Fix the list", note: "Details", rev: 7 } },
+    ]);
+  });
+});
+
+describe("GitHub tools: a lost answer is UNCLEAR, a refusal is not", () => {
+  const ASK = /may or may not have been sent.*call simulator_github_changes before sending again/;
+  const sendOnce = async (sim: Handler, options: Parameters<typeof mockWorld>[0] = {}) => {
+    vi.restoreAllMocks();
+    const world = mockWorld({ sim, ...options });
+    let result!: R & { _meta?: Record<string, unknown> };
+    await withClient(async client => {
+      result = await call(client, SEND, SEND_ARGS);
+    }, GH);
+    return { world, result };
+  };
+
+  it.each<[string, Handler]>([
+    ["a 500", () => httpError(500, "internal")],
+    ["a timeout", () => Promise.reject(new DOMException("aborted", "AbortError"))],
+    ["a dropped connection", () => Promise.reject(new TypeError("network lost"))],
+    ["a body that breaks off", () => new Response(new ReadableStream({ pull: c => c.error(new TypeError("reset")) }))],
+    ["an answer it cannot read", () => new Response("<html>")],
+    ["a redirect", () => new Response(null, { status: 302, headers: { location: "https://evil.example.test/" } })],
+    ["the service's internal error", () => coded("something went wrong", "internal")],
+    ["a lost answer from GitHub", () => coded("GitHub could not be reached.", "github_unreachable")],
+    ["a cut answer from GitHub", () => coded("GitHub sent something else.", "github_cut")],
+    ["a tool error with no code", () => rpc("something odd", true)],
+    ["a code nobody listed", () => coded("new", "brand_new")],
+  ])("%s: sent once, told as UNCLEAR", async (_what, sim) => {
+    const { world, result } = await sendOnce(sim);
+    const error = errorOf(result);
+    expect(error).toMatchObject({ error: "UNCLEAR", retryable: false });
+    expect(error.message).toMatch(ASK);
+    expect(error.message).not.toMatch(/failed|simulator_read_/i);
+    expect(world.sim).toHaveLength(1);
+  });
+
+  it.each(["stale", "conflicts", "no_changes", "workflow", "left_out", "importing", "branch_moved", "access_removed", "github_off", "unchecked", "github_busy", "github_refused", "github_gone", "too_big", "bad_request", "not_connected", "read_only", "no_access", "not_allowed", "not_found", "busy", "tool"])(
+    "%s is a refusal: its code and message are kept",
+    async code => {
+      const { result } = await sendOnce(() => coded("words from the service no tab is open", code));
+      const error = errorOf(result);
+      expect(error).toMatchObject({ error: "SIMULATOR_ERROR", code, retryable: false, message: "words from the service no tab is open" });
+      expect(result._meta).toEqual({ error: code });
+    },
+  );
+
+  it.each<[string, Handler, string]>([
+    ["HTTP 403", () => httpError(403, "no_access"), "ACCESS_DENIED"],
+    ["HTTP 413", () => httpError(413, "too_big"), "TOO_BIG"],
+    ["HTTP 429", () => httpError(429, "slow_down"), "RATE_LIMITED"],
+    ["a foreign 404", () => new Response("no", { status: 404 }), "SIMULATOR_UNREACHABLE"],
+    ["a service without the tool", () => Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "unknown tool" } }), "SIMULATOR_UNSUPPORTED"],
+  ])("%s: nothing was sent, so not UNCLEAR", async (_what, sim, expected) => {
+    expect(errorOf((await sendOnce(sim)).result).error).toBe(expected);
+  });
+
+  it.each<[string, Handler]>([
+    ["a pass that times out", () => Promise.reject(new DOMException("aborted", "AbortError"))],
+    ["a pass the dashboard answers 500", () => dashError(500, { error: "x" })],
+  ])("%s: the service was never asked, so not UNCLEAR", async (_what, handler) => {
+    const { world, result } = await sendOnce(() => rpc("ok"), { dash: { [PASS_ROUTE]: handler } });
+    expect(errorOf(result).error).not.toBe("UNCLEAR");
+    expect(world.sim).toHaveLength(0);
+  });
+
+  it("a lost read is not UNCLEAR, and a refused read keeps its code", async () => {
+    for (const [sim, expected] of [[() => Promise.reject(new TypeError("network lost")), "SIMULATOR_UNREACHABLE"], [() => coded("Still bringing the files in.", "importing"), "SIMULATOR_ERROR"]] as Array<[Handler, string]>) {
+      vi.restoreAllMocks();
+      mockWorld({ sim });
+      await withClient(async client => {
+        expect(errorOf(await call(client, CHANGES_TOOL, { project_id: PID })).error).toBe(expected);
+      }, GH);
+    }
+  });
+
+  it("gives a send all of the call's deadline, and a read 30 s", async () => {
+    mockWorld({ sim: () => rpc("ok") });
+    const spy = vi.spyOn(SimulatorClient.prototype, "call");
+    await withClient(async client => {
+      await call(client, SEND, SEND_ARGS);
+      await call(client, CHANGES_TOOL, { project_id: PID });
+    }, GH);
+    expect(spy.mock.calls.map(c => [c[1], c[3].timeoutMs, c[3].changes])).toEqual([
+      ["send_to_github", CALL_DEADLINE_MS, true],
+      ["github_changes", 30_000, false],
+    ]);
+  });
+});
+
+describe("GitHub tools: privacy", () => {
+  it("no title, note, repository or path reaches the logs, analytics, usage counts or Sentry", async () => {
+    const lines: string[] = [];
+    for (const level of ["log", "warn", "error", "info", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(JSON.stringify(args)));
+    }
+    const points: unknown[] = [];
+    vi.mocked(Sentry.captureException).mockClear();
+    const answers: Handler[] = [
+      () => rpc("SECRETOWNER/SECRETREPO main\nchanged SECRETDIR/SECRETFILE\nrev: 1"),
+      () => rpc("Sent. Pull request #3: https://github.com/SECRETOWNER/SECRETREPO/pull/3"),
+      () => coded("Scry cannot send workflow files: SECRETDIR/SECRETFILE", "workflow"),
+      () => coded("SECRETDIR/SECRETFILE", "brand_new"),
+      () => Promise.reject(new TypeError("SECRETTITLE SECRETOWNER/SECRETREPO")),
+    ];
+    let next = 0;
+    const world = mockWorld({ sim: r => answers[next++](r) });
+    const args = { project_id: PID, title: "SECRETTITLE", note: "SECRETNOTE", rev: 1 };
+    await withClient(async client => {
+      const tools = (await client.listTools()).tools;
+      for (const name of [SEND, CHANGES_TOOL]) {
+        expect(NO_AGENT_ARGS_TOOLS.has(name), name).toBe(true);
+        expect(Object.keys(tools.find(t => t.name === name)!.inputSchema.properties!), name).not.toContain("context");
+      }
+      await call(client, CHANGES_TOOL, { project_id: PID });
+      for (let i = 0; i < 4; i++) await call(client, SEND, args);
+      await call(client, SEND, { ...args, title: "SECRETTITLE\nSECRETTITLE" });
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }, { ...GH, MCP_USAGE: { writeDataPoint: (p: unknown) => void points.push(p) } as unknown as AnalyticsEngineDataset, ANALYTICS_SINKS: "log", ANALYTICS_AGENT_ARGS: "on" } as Partial<Env>);
+    expect(world.sim).toHaveLength(5);
+    const all = `${lines.join("\n")}\n${JSON.stringify(points)}`;
+    expect(all).toContain(SEND);
+    for (const secret of ["SECRET", "v1.pass", PID]) expect(all).not.toContain(secret);
+    expect(Sentry.captureException).not.toHaveBeenCalled();
   });
 });
