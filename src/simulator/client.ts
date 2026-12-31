@@ -64,6 +64,35 @@ interface Pass {
   refreshAtMs: number;
 }
 
+const CHAT_PROTOCOL = "2025-06-18";
+export const CHAT_SESSION = /^[0-9a-f]{32}\.[0-9a-f]{64}$/;
+interface ChatRoute {
+  deadline: number;
+  session?: string;
+  threadId?: string;
+  waitUntil?: (done: Promise<void>) => void;
+}
+interface CallOptions {
+  changes: boolean;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  chat?: ChatRoute;
+}
+interface Packet {
+  id?: number | string;
+  method: string;
+  params?: Record<string, unknown>;
+}
+interface WireAnswer {
+  message: Record<string, unknown>;
+  pass: Pass;
+  session?: string | null;
+}
+function uncertainty(opts: CallOptions): string {
+  if (!opts.changes) return "";
+  return opts.chat ? " Check the conversation in Studio before trying again. Do not repeat the message." : UNSURE;
+}
+
 export interface SimulatorClientOptions {
   /** A dashboard client with this request timeout, or null when the dashboard address or secret is missing. */
   dashboard: (timeoutMs: number) => DashboardAgentClient | null;
@@ -284,24 +313,47 @@ export class SimulatorClient {
     return { id: projectId, name, url };
   }
 
-  /**
-   * One `tools/call` to the service. `changes`: the call may change something, so an unclear outcome says so.
-   */
+  /** A hosted chat transport belongs to one project on the configured service. Never use the dashboard's link. */
+  async initializeChat(projectId: string, deadline: number): Promise<string> {
+    const opts = { changes: false, timeoutMs: 12_000, chat: { deadline } };
+    const packet = {
+      method: "initialize", id: crypto.randomUUID(),
+      params: { protocolVersion: CHAT_PROTOCOL, capabilities: {}, clientInfo: { name: "scry-mcp", version: "1.0.0" } },
+    };
+    const { message, session } = await this.exchange(projectId, packet, opts);
+    if (record(message.result).protocolVersion !== CHAT_PROTOCOL || !session || !CHAT_SESSION.test(session)) {
+      throw new SimulatorError("CHAT_UNAVAILABLE", "The simulator cannot pair a hosted chat right now. Your other tools still work.");
+    }
+    await this.exchange(projectId, { method: "notifications/initialized" }, { ...opts, chat: { deadline, session } });
+    return session;
+  }
+
+  /** A non-chat call never has a session header or metadata. Chat request IDs also address cancellations. */
   async call(
     projectId: string,
     tool: string,
     args: Record<string, unknown>,
-    opts: { changes: boolean; timeoutMs: number; signal?: AbortSignal },
+    opts: CallOptions,
   ): Promise<SimulatorAnswer> {
+    const threadId = opts.chat?.threadId;
+    const packet = {
+      method: "tools/call", id: opts.chat ? crypto.randomUUID() : 1,
+      params: { name: tool, arguments: args, ...(threadId && { _meta: { threadId } }) },
+    };
+    const { message, pass } = await this.exchange(projectId, packet, opts);
+    return readAnswer(message, pass, uncertainty(opts));
+  }
+
+  private async exchange(projectId: string, packet: Packet, opts: CallOptions): Promise<WireAnswer> {
     this.checkProjectId(projectId);
-    const started = Date.now();
+    const deadline = opts.chat?.deadline ?? Date.now() + CALL_DEADLINE_MS;
     const key = `${this.owner()}\n${projectId}`;
     const address = `${this.origin()}/mcp/${projectId}`;
     for (let attempt = 0; ; attempt++) {
       const pass = await this.pass(projectId);
-      const left = Math.min(opts.timeoutMs, CALL_DEADLINE_MS - (Date.now() - started));
+      const left = Math.min(opts.timeoutMs, deadline - Date.now());
       if (left <= 0 || opts.signal?.aborted) throw new SimulatorError("TIMEOUT", "Out of time before the simulator was asked. Nothing was done.", true);
-      const answer = await this.send(address, pass, tool, args, left, opts);
+      const answer = await this.send(address, pass, packet, left, opts);
       if (answer !== "unauthorized") return answer;
       // Drop only the pass that was refused: a parallel call may already hold a newer one.
       if (this.passes.get(key)?.pass === pass.pass) this.passes.delete(key);
@@ -311,42 +363,54 @@ export class SimulatorClient {
     }
   }
 
+  private post(address: string, pass: Pass, packet: Packet, signal: AbortSignal, chat?: ChatRoute) {
+    const requestId = this.options.requestId?.();
+    return (this.options.fetchImpl ?? fetch)(address, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        authorization: `Bearer ${pass.pass}`,
+        "content-type": "application/json",
+        accept: "application/json",
+        "user-agent": "scry-mcp",
+        ...(requestId && { "x-scry-request-id": requestId }),
+        ...(chat && { "x-scry-simulator-chat": "1", "mcp-protocol-version": CHAT_PROTOCOL }),
+        ...(chat?.session && { "mcp-session-id": chat.session }),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", ...packet }),
+      signal,
+    });
+  }
+
+  // Intermediaries can buffer a response after its caller has left. Explicitly retire a pending listen
+  // on that same private route. No retry, reason, arguments, or other caller-selected metadata.
+  private async cancel(address: string, pass: Pass, requestId: unknown, chat: ChatRoute): Promise<void> {
+    const packet = { method: "notifications/cancelled", params: { requestId } };
+    const response = await this.post(address, pass, packet, AbortSignal.timeout(3000), chat);
+    await response.body?.cancel();
+  }
+
   private async send(
     address: string,
     pass: Pass,
-    tool: string,
-    args: Record<string, unknown>,
+    packet: Packet,
     timeoutMs: number,
-    opts: { changes: boolean; signal?: AbortSignal },
-  ): Promise<SimulatorAnswer | "unauthorized"> {
-    const unsure = opts.changes ? UNSURE : "";
+    opts: CallOptions,
+  ): Promise<WireAnswer | "unauthorized"> {
+    const unsure = uncertainty(opts);
     const controller = new AbortController();
     const abort = () => controller.abort();
     const timer = setTimeout(abort, timeoutMs);
     opts.signal?.addEventListener("abort", abort, { once: true });
     try {
-      const requestId = this.options.requestId?.();
-      const response = await (this.options.fetchImpl ?? fetch)(address, {
-        method: "POST",
-        redirect: "manual",
-        headers: {
-          authorization: `Bearer ${pass.pass}`,
-          "content-type": "application/json",
-          accept: "application/json",
-          "user-agent": "scry-mcp",
-          ...(requestId && { "x-scry-request-id": requestId }),
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } }),
-        signal: controller.signal,
-      });
-      if (response.status === 401) {
-        await response.body?.cancel();
-        return "unauthorized";
-      }
-      if (response.status !== 200) return await this.refused(response, controller.signal, unsure);
-      const text = await readBodyCapped(response, controller.signal, MAX_ANSWER_BYTES);
-      return readAnswer(text, pass, unsure);
+      const response = await this.post(address, pass, packet, controller.signal, opts.chat);
+      return await this.readResponse(response, controller.signal, pass, packet, opts);
     } catch (error) {
+      // An interrupted fetch can leave a wait behind. A completed refusal or bad reply has already ended it.
+      const interrupted = controller.signal.aborted || !(error instanceof SimulatorError);
+      if (interrupted && opts.chat?.waitUntil && packet.params?.name === "chat_listen") {
+        opts.chat.waitUntil(this.cancel(address, pass, packet.id, opts.chat).catch(() => {}));
+      }
       if (error instanceof SimulatorError) throw error;
       // The deadline may show as an abort, or as the body reader's own deadline error.
       const timeout = controller.signal.aborted || isAbort(error);
@@ -359,6 +423,25 @@ export class SimulatorClient {
       clearTimeout(timer);
       opts.signal?.removeEventListener("abort", abort);
     }
+  }
+
+  private async readResponse(response: Response, signal: AbortSignal, pass: Pass, packet: Packet, opts: CallOptions): Promise<WireAnswer | "unauthorized"> {
+    if (response.status === 401) {
+      await response.body?.cancel();
+      return "unauthorized";
+    }
+    if (response.status === 202 && packet.method === "notifications/initialized") {
+      await response.body?.cancel();
+      return { message: {}, pass };
+    }
+    const unsure = uncertainty(opts);
+    if (response.status !== 200) return await this.refused(response, signal, unsure);
+    const text = await readBodyCapped(response, signal, opts.chat ? 256 * 1024 : MAX_ANSWER_BYTES);
+    const message = parseMessage(text, unsure);
+    if (opts.chat && (message.jsonrpc !== "2.0" || message.id !== packet.id)) {
+      throw new SimulatorError("BAD_ANSWER", BAD_ANSWER + unsure);
+    }
+    return { message, pass, session: response.headers.get("mcp-session-id") };
   }
 
   /** An HTTP answer that is neither 200 nor 401. */
@@ -388,8 +471,7 @@ export class SimulatorClient {
   }
 }
 
-/** The JSON-RPC answer, keeping only text and PNG blocks, and never the pass. */
-function readAnswer(text: string, pass: Pass, unsure: string): SimulatorAnswer {
+function parseMessage(text: string, unsure: string): Record<string, unknown> {
   const bad = () => new SimulatorError("BAD_ANSWER", `${BAD_ANSWER}${unsure}`);
   let message: Record<string, unknown>;
   try {
@@ -401,6 +483,11 @@ function readAnswer(text: string, pass: Pass, unsure: string): SimulatorAnswer {
     // A JSON-RPC error is about the request itself: the tool did not run.
     throw new SimulatorError("SIMULATOR_UNSUPPORTED", "The simulator did not take this request. Nothing was done.");
   }
+  return message;
+}
+
+/** The JSON-RPC answer, keeping only text and PNG blocks, and never the pass. */
+function readAnswer(message: Record<string, unknown>, pass: Pass, unsure: string): SimulatorAnswer {
   const result = record(message.result);
   const content: SimulatorContent[] = [];
   for (const raw of Array.isArray(result.content) ? result.content : []) {
@@ -411,7 +498,7 @@ function readAnswer(text: string, pass: Pass, unsure: string): SimulatorAnswer {
       content.push({ type: "image", data: block.data, mimeType: "image/png" });
     }
   }
-  if (content.length === 0) throw bad();
+  if (content.length === 0) throw new SimulatorError("BAD_ANSWER", BAD_ANSWER + unsure);
   const code = record(result._meta).error;
   return { isError: result.isError === true, content, code: typeof code === "string" ? code : "", url: pass.url };
 }

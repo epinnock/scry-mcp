@@ -380,6 +380,11 @@ export const NO_AGENT_ARGS_TOOLS: ReadonlySet<string> = new Set([
   "simulator_reload",
   "simulator_github_changes",
   "simulator_send_to_github",
+  // Conversation content, pairing codes and listener proofs stay out of agent-supplied analytics.
+  "simulator_chat_connect",
+  "simulator_chat_listen",
+  "simulator_chat_reply",
+  "simulator_chat_disconnect",
 ]);
 
 /** Wrap `handler` (and inject the analytics arguments into `schema`) when analytics is on. */

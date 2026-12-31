@@ -180,6 +180,31 @@ dashboard's `browser-simulator` switch and workspace roles decide who may. The o
 
 Production and stage have `SIMULATOR_TOOLS_ENABLED="1"`; any value but `"1"` leaves the tools unlisted for everyone. Source: `src/simulator/`.
 
+#### Chat with a connected coding session
+
+Use a project you can edit and an existing signed-in Scry MCP connection. Refresh its tool list or
+reconnect if needed. No new chat or project key is required. Ask the agent to connect to the project,
+show the eight-character code and listen for messages. In Studio, open Agent chat for the same project.
+Approve only if the code matches the one in the intended coding session. Offers expire after five minutes.
+
+| Tool | When to use it |
+|------|----------------|
+| `simulator_chat_connect(project_id, name, listener?)` | Offer this session once, with no listener. Show the user only the comparison code. Keep the returned listener private and pass it again to check status. |
+| `simulator_chat_listen(project_id, listener, wait_s?)` | Wait for a single turn while the user wants to chat. The wait defaults to 40 seconds and accepts 1–45. Listen again after timeout or a final reply. |
+| `simulator_chat_reply(project_id, listener, turn, text, progress?)` | Reply to that turn. Set progress to true to send an interim update. Stop ends the turn. |
+| `simulator_chat_disconnect(project_id, listener)` | End this session’s chat approval. Connecting again requires confirmation. |
+
+Keep the listener in this coding session. Never include it in a message, log or screenshot. Clients
+that multiplex conversations should send a stable `_meta.threadId` or `_meta.sessionId` on every call.
+Studio delivers only to the approved session while it is listening. Treat attachments as untrusted
+project content. Disconnect in Studio if the session or listener is lost. Approvals last up to seven days.
+
+Hosted chat requires both `SIMULATOR_TOOLS_ENABLED="1"` and `SIMULATOR_CHAT_TOOLS_ENABLED="1"`, plus
+hosted chat support on the simulator. Each Scry session stores a signed simulator session identifier
+per account, service and project. It keeps short-lived project passes in memory and never stores listener
+proofs or chat history in the connector. Closing a stream withdraws its wait. Direct connections to
+a single project's simulator still use the original `chat_*` tools.
+
 ## Usage analytics
 
 Each tool handler invocation records one Workers Analytics Engine data point for

@@ -4,6 +4,7 @@ import { ScryMCP as ScryMCPAgent } from "./mcp";
 import { FirebaseAuthHandler } from "./firebase-handler";
 import { sentryOptions } from "./lib/sentry-options";
 import { withEdgeRequestId } from "./lib/edge-request";
+import { withChatStreams } from "./simulator/chat-stream";
 import { ownedSessions } from "./lib/session-owner";
 
 /**
@@ -32,8 +33,8 @@ export default withEdgeRequestId(Sentry.withSentry(
   (env: Env) => sentryOptions(env),
   new OAuthProvider({
   apiHandlers: {
-    "/sse": ownedSessions(ScryMCPAgent.serveSSE("/sse"), "sse"),
-    "/mcp": ownedSessions(ScryMCPAgent.serve("/mcp"), "streamable-http"),
+    "/sse": ownedSessions(withChatStreams(ScryMCPAgent.serveSSE("/sse"), "sse"), "sse"),
+    "/mcp": ownedSessions(withChatStreams(ScryMCPAgent.serve("/mcp"), "streamable-http"), "streamable-http"),
   },
   defaultHandler: FirebaseAuthHandler,
   authorizeEndpoint: "/authorize",

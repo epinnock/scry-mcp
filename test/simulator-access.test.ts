@@ -1,5 +1,5 @@
 /**
- * The simulator tools are listed only for accounts the dashboard allows (src/simulator/access.ts).
+ * A dashboard denial hides simulator tools. With no clear answer, the last decision or the initial list stands.
  * The first tools/list through the real Worker is covered in session-owner.test.ts.
  */
 import { env, runInDurableObject } from "cloudflare:test";
